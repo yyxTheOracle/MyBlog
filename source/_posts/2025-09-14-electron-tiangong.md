@@ -43,7 +43,7 @@ date: 2025-09-14 12:00:00
 
 　　天工诞生的初衷就是把这些重复操作自动化，帮他们提高人效，让他们人均能接管更多商户。
 
-　　这是我第一次接触 [Electron](https://www.electronjs.org/) 和 [Puppeteer](https://pptr.dev/)，整个开发过程都是和 Cursor & Claude Sonnet 4 协作完成的，当时团队正好刚开始全面推广 AI Coding，需要量化提效成果，下面这两张图是当时的记录：
+　　这是我第一次接触 [Electron](https://www.electronjs.org/) 和 [Puppeteer](https://pptr.dev/)，整个开发过程都是和 Cursor & Claude Sonnet 4 协作完成的，当时团队正好刚开始全面推广 AI Coding，需要量化提效成果，还留下了一些记录：
 
 {% gallery --caption-only 天工的 AI Coding 提效记录 %}
 ![AI Coding 提效记录 1](https://s3.bmp.ovh/2026/11/25/0W8gu5sZ.webp "提效记录 1")
@@ -165,18 +165,15 @@ flowchart TB
     PB --> VB["webview (账号 B 登录态)"]
 ```
 
-## MobX 与 electron-store 的状态持久化
+## 状态持久化：一个 @persist 装饰器搞定
 
-　　除了开店宝的 Cookie，天工自己也有东西要存——账号列表、当前选的是哪个账号、还有导入的话术。
+　　用 `partition` 解决了开店宝的登录态，不过天工自己也还有不少状态需要存在本地——比如账号列表、当前选中的账号、导入的话术，还有后面的下载任务记录、侧边栏宽度等。这些数据平时都放在渲染进程的 MobX store 里，应用关掉就清零了，下次打开肯定得能恢复出来。
 
-　　每次改完状态都手动存一下？太容易忘了。所以用 `reflect-metadata` + 装饰器 + MobX + `electron-store` 搞了一套自动持久化：
+　　但要是在每个改状态的地方都手动存一次，代码写起来很啰嗦，也很容易漏掉某个入口。所以项目里结合 [reflect-metadata](https://github.com/microsoft/reflect-metadata#api)、TypeScript 装饰器、MobX 和 [electron-store](https://github.com/sindresorhus/electron-store/blob/v10.0.1/readme.md#usage)，封装了一个抽象基类 `PersistStore`，把持久化的逻辑统一收在基类里处理。
+
+　　业务侧用起来很省心。以账号管理对应的 `Account` store 为例，继承 `PersistStore` 之后，只需要在要持久化的字段上加一个 `@persist` 装饰器就行：
 
 ```ts
-// 标记需要保存的字段，读写逻辑统一交给 PersistStore。
-export function persist(target: object, key: string) {
-  Reflect.defineMetadata('persist', true, target, key)
-}
-
 class Account extends PersistStore {
   constructor() {
     super()
@@ -193,53 +190,102 @@ class Account extends PersistStore {
 }
 ```
 
-基类 `PersistStore` 会找到所有打了 `@persist` 的字段：
+　　像页面展示用的 `currentAccount` 是直接拿 `currentAccountId` 去 `accountList` 里查出来的，就不需要加 `@persist`。后续不管是切账号还是增删账号，业务方法只管改 MobX 里的字段，完全不用操心什么时候写盘、重启怎么恢复。
 
-1. 启动时从 `electron-store` 读数据回填到 MobX store。
-2. 用 MobX 的 `reaction` 监听变化，值变了就自动写回去。
+　　本地存储用的是 `electron-store`，它会把配置以 JSON 文件的形式存在应用的用户数据目录里。因为 `electron-store` 跑在主进程，而 MobX store 在渲染进程，所以需要先在主进程注册好 IPC 监听，再通过 preload 的 `contextBridge` 暴露给渲染进程调用：
+
+```ts
+// 主进程：初始化 electron-store，注册 IPC 接口
+const { default: Store } = await import('electron-store')
+const store = new Store({ schema })
+
+ipcMain.handle('store:get', (_, key) => store.get(key))
+ipcMain.handle('store:set', (_, key, value) => store.set(key, value))
+ipcMain.handle('store:delete', (_, key) => store.delete(key))
+
+// preload：挂载到渲染进程的 window.electronStore
+contextBridge.exposeInMainWorld('electronStore', {
+  get: (key: string) => ipcRenderer.invoke('store:get', key),
+  set: (key: string, value: any) => ipcRenderer.invoke('store:set', key, value),
+  delete: (key: string) => ipcRenderer.invoke('store:delete', key)
+})
+```
+
+　　核心逻辑都在 `PersistStore` 这个抽象基类里，代码其实也就几十行：
+
+```ts
+import cloneDeep from 'lodash/cloneDeep'
+import { makeObservable, reaction } from 'mobx'
+import 'reflect-metadata'
+
+// 定义装饰器 @persist，把标记挂到类的原型上
+export function persist(target: any, key: string) {
+  Reflect.defineMetadata('persist', true, target, key)
+}
+
+export abstract class PersistStore {
+  protected persistentStore = electronStore
+
+  constructor() {
+    makeObservable(this)
+    // super() 执行时子类属性还没初始化完，推到下一轮事件循环再枚举字段
+    setTimeout(() => {
+      this.loadPersistedData()
+      this.setupReactions()
+    }, 0)
+  }
+
+  private loadPersistedData() {
+    const persistKeys = this.getPersistKeys()
+    // forEach 里的 async 不会阻塞外层，读取请求发出后就会继续往下注册 reaction
+    persistKeys.forEach(async (key) => {
+      const value = await this.persistentStore.get(key)
+      if (value !== undefined) {
+        this[key] = value
+      }
+    })
+  }
+
+  private setupReactions() {
+    const persistKeys = this.getPersistKeys()
+    persistKeys.forEach((key) => {
+      reaction(
+        () => this[key],
+        (value) => {
+          this.persistentStore.set(key, cloneDeep(value))
+        },
+        { delay: 300 } // 防抖优化
+      )
+    })
+  }
+
+  public getPersistKeys(): string[] {
+    const proto = Object.getPrototypeOf(this)
+    return Object.keys(this).filter((key) => Reflect.getMetadata('persist', proto, key))
+  }
+}
+```
+
+　　整套流程其实很直白：类定义时，`@persist` 会借助 `reflect-metadata` 在原型上给对应字段打一个 `'persist': true` 的元数据标记（这里开启了 TypeScript 的 `experimentalDecorators`）。实例化时，由于 `super()` 阶段子类的实例属性还没初始化完，基类用 `setTimeout(..., 0)` 推到下一轮事件循环，等子类构造和 `makeObservable(this)` 都跑完后，再遍历 `Object.keys(this)` 筛出带标记的字段，从 `electron-store` 读回历史数据并挂上 MobX 的 [reaction](https://mobx.js.org/reactions.html#reaction)，之后只要值有变化就会自动写回本地。
+
+　　另外这里有个小细节：`loadPersistedData` 里用的是 `forEach(async ...)`，并不会阻塞后面的 `setupReactions()`，也就是说读取请求刚发出去，监听其实就已经挂上了。等主进程把旧值返回并回填到 `this[key]` 时，还会顺带触发一次写回（写回去的是同一份数据，没引发什么实际问题，不过真要写得严谨点，还是等回填完成后再注册监听更合适）。
 
 ```mermaid
 sequenceDiagram
-    participant App as 应用启动
-    participant AS as Account Store
-    participant PS as PersistStore
-    participant Ref as 反射 API
-    participant MobX as MobX
-    participant Store as electron-store
-    App->>AS: new Account()
-    AS->>PS: super() 调用父类构造函数
-    PS->>PS: setTimeout(() => {...}, 0)
-    Note right of PS: 延迟到下一个事件循环
-    AS->>AS: makeObservable(this)
-    PS->>Ref: getPersistKeys()
-    Ref-->>PS: 返回 ['accountList', 'currentAccountId']
-    PS->>Store: loadPersistedData()
-    Store-->>PS: 返回存储的数据
-    PS->>AS: 设置属性值
-    PS->>MobX: setupReactions()
-    MobX-->>PS: 为每个属性设置 reaction
-    Note over PS: 初始化完成，开始监听变化
-    App->>AS: setCurrentAccount('account-123')
-    AS->>AS: 修改 currentAccountId
-    MobX->>MobX: 检测到变化
-    MobX->>MobX: delay 等待 300ms
-    MobX->>Store: 自动保存到 electron-store
-    Note right of Store: 数据持久化完成
+    participant A as Account Store（渲染进程）
+    participant P as PersistStore
+    participant S as electron-store（主进程）
+    Note over A,S: 切换账号时自动持久化
+    A->>A: currentAccountId = 'account-b'
+    P->>S: reaction 经 IPC 写入新值（300ms 防抖）
+    S->>S: 更新本地 config.json
+    Note over A,S: 下次启动时恢复状态
+    A->>A: 实例化，currentAccountId 初始为 null
+    P->>S: 经 IPC 读取 currentAccountId
+    P->>P: 注册 reaction 监听
+    S-->>P: 返回 'account-b'
+    P->>A: 回填字段，恢复上次选中的账号
 ```
-
-　　加了 300ms 的 delay，连着改的时候不会疯狂写盘：
-
-```ts
-reaction(
-  () => this[key],
-  (value) => {
-    this.persistentStore.set(key, cloneDeep(value))
-  },
-  { delay: 300 }
-)
-```
-
-　　这里监听的是 `this[key]`，账号列表更新时会替换数组引用，能触发 reaction。读写都收在基类里，业务代码就不用管存盘了——不过嵌套对象如果原地修改，不一定能被捕获到。
 
 ## 账号信息的导出与导入
 
