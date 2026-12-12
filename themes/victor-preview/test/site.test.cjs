@@ -174,13 +174,34 @@ test('没有回顶入口时不注册相关滚动监听或尺寸观察', () => {
   }
 });
 
+test('首次访问默认深色，首屏脚本和页面初始化都尊重已有偏好', () => {
+  // 在主样式表之前执行真实的主题脚本，再检查主脚本是否改变了首屏配色。
+  const head = layout.split('<link rel="stylesheet"')[0];
+  const bootstrap = head.match(/<script>([^<]*victor-theme[^<]*)<\/script>/)[1];
+  for (const [saved, systemDark, expected] of [
+    [null, false, 'dark'], [null, true, 'dark'], ['dark', false, 'dark'],
+    ['light', true, 'light'], ['system', false, 'light'], ['system', true, 'dark'],
+  ]) {
+    const p = page('', (window, media) => {
+      media.matches = systemDark;
+      if (saved) window.localStorage.setItem('victor-theme', saved);
+      window.eval(bootstrap);
+      assert.equal(window.document.documentElement.dataset.theme, expected);
+    });
+    assert.equal(p.document.documentElement.dataset.theme, expected);
+    assert.equal(p.document.querySelector('input[name="theme-mode"]:checked').value, saved || 'dark');
+    assert.equal(p.window.localStorage.getItem('victor-theme'), saved);
+    p.close();
+  }
+});
+
 test('主题偏好持久化，system 跟随系统，禁止存储时仍能工作', () => {
   const p = page();
   assert.deepEqual([...p.document.querySelectorAll('input[name="theme-mode"]')].map((input) => input.value), ['light', 'dark', 'system']);
   assert.equal(p.document.querySelector('legend').textContent, '配色模式');
   assert.equal(p.document.querySelectorAll('.theme-option svg[aria-hidden="true"]').length, 3);
-  assert.equal(p.document.documentElement.dataset.theme, 'light');
-  assert.equal(p.document.querySelector('input[name="theme-mode"]:checked').value, 'system');
+  assert.equal(p.document.documentElement.dataset.theme, 'dark');
+  assert.equal(p.document.querySelector('input[name="theme-mode"]:checked').value, 'dark');
   p.media.matches = true;
   p.media.change();
   assert.equal(p.document.documentElement.dataset.theme, 'dark');
@@ -191,17 +212,18 @@ test('主题偏好持久化，system 跟随系统，禁止存储时仍能工作'
   p.document.querySelector('input[value="system"]').click();
   assert.equal(p.document.documentElement.dataset.theme, 'dark');
   assert.equal(p.window.localStorage.getItem('victor-theme'), 'system');
+  p.media.matches = false;
+  p.media.change();
+  assert.equal(p.document.documentElement.dataset.theme, 'light');
   assert.equal(p.document.querySelectorAll('script[src*="mermaid"]').length, 0);
   p.close();
   const blocked = page('', (window) => {
     Object.defineProperty(window, 'localStorage', { get() { throw new Error('denied'); } });
   });
+  assert.equal(blocked.document.documentElement.dataset.theme, 'dark');
+  blocked.document.querySelector('input[value="light"]').click();
   assert.equal(blocked.document.documentElement.dataset.theme, 'light');
   blocked.close();
-  const saved = page('', (window) => window.localStorage.setItem('victor-theme', 'dark'));
-  assert.equal(saved.document.documentElement.dataset.theme, 'dark');
-  assert.equal(saved.document.querySelector('input[name="theme-mode"]:checked').value, 'dark');
-  saved.close();
 });
 
 test('标题按 1200ms 停留和 400ms 翻转轮换，离屏/后台/减少动态效果时停用计时器', () => {
@@ -594,10 +616,10 @@ test('Mermaid 切换主题时丢弃过期渲染，保留原始图表源', async 
     };
   });
   await settle();
-  p.document.querySelector('input[value="dark"]').click();
+  p.document.querySelector('input[value="light"]').click();
   releaseFirst();
   await settle();
-  assert.deepEqual(themes, ['default', 'dark']);
+  assert.deepEqual(themes, ['dark', 'default']);
   assert.equal(p.document.querySelector('.mermaid svg').dataset.render, 'diagram-2-0');
   assert.equal(sources[0], sources[1]);
   assert.ok(sources[0].includes('<br/>'));
