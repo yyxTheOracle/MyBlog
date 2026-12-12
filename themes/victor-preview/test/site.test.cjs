@@ -405,6 +405,24 @@ test('收起长代码只在开头已离屏时回到代码块，保留键盘滚�
   p.close();
 });
 
+test('图表样式不算开场段落，首屏细线按换行后的实际高度对齐标题', () => {
+  const content = '<style>figure { margin:0 }</style><h2 id="intro">前言</h2>';
+  const toc = require('hexo/lib/plugins/helper/toc')(content, { list_number: false });
+  const p = page('<nav class="site-nav"></nav>' + renderPost({ content }, toc), (window) => {
+    const nav = window.document.querySelector('.desktop-toc nav');
+    window.document.querySelector('#intro').getBoundingClientRect = () => ({ top: 420 });
+    nav.getBoundingClientRect = () => ({ top: 100, height: 400, bottom: 500 });
+    nav.querySelector('.toc').getBoundingClientRect = () => ({ top: 100 });
+    nav.querySelector('a').getBoundingClientRect = () => ({ top: 100, bottom: 152, height: 52 });
+  });
+  const list = p.document.querySelector('.desktop-toc .toc');
+  assert.equal(list.querySelector('[aria-current]')?.hash, '#intro');
+  assert.equal(list.style.getPropertyValue('--marker-top'), '6px');
+  assert.equal(list.style.getPropertyValue('--marker-height'), '40px');
+  assert.ok(p.document.querySelector('.site-nav .mobile-toc-trigger'));
+  p.close();
+});
+
 test('开场不选中目录，章节到达判定线才同步高亮，回滚开场后清除', () => {
   const frames = [];
   let firstTop = 600;
@@ -443,6 +461,49 @@ test('桌面与手机目录同步高亮，滚动落点跨过判定线时无需�
   assert.equal(p.document.querySelectorAll('[aria-current="location"]').length, 2);
   p.document.querySelector('details a').click();
   assert.equal(p.document.querySelector('details').open, false);
+  p.close();
+});
+
+// 用文档坐标模拟浏览器滚动，让标题和正文底部随同一帧的滚动位置变化。
+function tocPage(positions, height) {
+  const content = positions.map((_, i) => `<h2 id="s${i}">章节 ${i}</h2>`).join('');
+  const toc = require('hexo/lib/plugins/helper/toc')(content, { list_number: false });
+  return page(renderPost({ content }, toc), (window) => {
+    window.innerHeight = 800;
+    Object.defineProperty(window.document.documentElement, 'scrollHeight', { value: height });
+    window.requestAnimationFrame = callback => callback();
+    window.document.querySelector('#article-content').getBoundingClientRect = () => ({ bottom: height - 120 - window.scrollY });
+    positions.forEach((top, i) => {
+      window.document.querySelector(`#s${i}`).getBoundingClientRect = () => ({ top: top - window.scrollY });
+    });
+  });
+}
+
+test('点击目录直接高亮目标，经过中间章节保持选中，滚轮接管后恢复跟随', () => {
+  const p = tocPage([100, 600, 1200], 2300);
+  const links = p.document.querySelectorAll('.desktop-toc .toc-link');
+  // 逐帧模拟原生锚点滚动，避免 jsdom 自行修改 hash。
+  links[2].addEventListener('click', event => event.preventDefault());
+  links[2].click();
+  assert.equal(links[2].getAttribute('aria-current'), 'location');
+  p.window.scrollY = 520;
+  p.window.dispatchEvent(new p.window.Event('scroll'));
+  assert.equal(links[2].getAttribute('aria-current'), 'location');
+  p.document.body.dispatchEvent(new p.window.WheelEvent('wheel', { bubbles: true, deltaY: 40 }));
+  p.window.scrollY += 40;
+  p.window.dispatchEvent(new p.window.Event('scroll'));
+  assert.equal(links[1].getAttribute('aria-current'), 'location');
+  assert.equal(links[2].hasAttribute('aria-current'), false);
+  p.close();
+});
+
+test('短文滚到底时，末节标题无法到达判定线也能高亮', () => {
+  const p = tocPage([100, 700], 1000);
+  const links = p.document.querySelectorAll('.desktop-toc .toc-link');
+  assert.equal(links[0].getAttribute('aria-current'), 'location');
+  p.window.scrollY = 200;
+  p.window.dispatchEvent(new p.window.Event('scroll'));
+  assert.equal(links[1].getAttribute('aria-current'), 'location');
   p.close();
 });
 

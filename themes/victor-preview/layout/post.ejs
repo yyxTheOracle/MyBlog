@@ -1,5 +1,13 @@
 <%
-const tocContent = toc(page.content, {list_number:false});
+let tocContent = toc(page.content, {list_number:false});
+// 只替换 Hexo 目录的显示文字，链接仍指向原始标题，悬停和读屏可获取完整名称。
+for (const [title, label] of Object.entries(theme.toc_labels?.[page.slug] || {})) {
+  const full = escape_html(title);
+  tocContent = tocContent.replaceAll(
+    `><span class="toc-text">${full}</span>`,
+    () => ` title="${full}" aria-label="${full}"><span class="toc-text">${escape_html(label)}</span>`
+  );
+}
 // 包含所有层级，避免子目录很多时仍按短目录放大间距。
 const tocItemCount = (tocContent.match(/class="toc-link"/g) || []).length;
 // 语义化链接迁移后沿用旧数据标识，评论初始化与阅读量查询必须使用同一路径。
@@ -25,7 +33,12 @@ const walinePath = page.abbrlink != null && page.abbrlink !== ''
     <nav class="article-neighbors" aria-label="相邻文章"><% if (page.prev) { %><a href="<%= url_for(page.prev.path) %>"><span>上一篇</span><strong><%= page.prev.title %></strong></a><% } %><% if (page.next) { %><a href="<%= url_for(page.next.path) %>"><span>下一篇</span><strong><%= page.next.title %></strong></a><% } %></nav>
     <%- partial('_partial/waline', {post: page, walinePath}) %>
   </article>
-  <% if (tocContent && !page.no_toc) { %><aside class="desktop-toc<%= tocItemCount <= 6 ? ' desktop-toc-short' : '' %>"><nav aria-label="文章目录"><h2>本文目录</h2><%- tocContent %></nav></aside><% } %>
+  <% if (tocContent && !page.no_toc) { %>
+  <aside class="desktop-toc<%= tocItemCount <= 6 ? ' desktop-toc-short' : '' %>">
+    <h2>本文目录</h2>
+    <nav aria-label="文章目录"><%- tocContent %></nav>
+  </aside>
+  <% } %>
 </div>
 <% /* 回顶入口独立于目录，无目录文章与手机端也能使用。 */ %>
 <div class="reading-layout back-top-layout">
@@ -35,7 +48,9 @@ const walinePath = page.abbrlink != null && page.abbrlink !== ''
 </button>
 </div>
 <% if (tocContent && !page.no_toc) { %>
-<button type="button" class="mobile-toc-trigger" aria-haspopup="dialog" aria-controls="mobile-toc-dialog">目录</button>
+<button type="button" class="mobile-toc-trigger" aria-haspopup="dialog" aria-controls="mobile-toc-dialog">
+  <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" aria-hidden="true"><path d="M7 5h10M7 10h8M7 15h10M3 5h.3M3 10h.3M3 15h.3"/></svg>目录
+</button>
 <dialog id="mobile-toc-dialog" aria-labelledby="mobile-toc-title">
   <div class="mobile-toc-heading"><h2 id="mobile-toc-title">本文目录</h2><button type="button" class="plain-button" data-close-toc aria-label="关闭目录">关闭</button></div>
 </dialog>

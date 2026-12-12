@@ -11,3 +11,27 @@ waline:
   page_size: 10
   image_uploader: false
   pageview: false
+
+# 仅在目录中缩短长标题，按文章和完整标题匹配，增删章节不改变对应关系。
+toc_labels:
+  go-worker-pool实践:
+    "Talk is cheap, show me the code!": "Go 代码实现"
+    "1. 为什么 jobs 和 results 都要初始化成有缓冲区的通道 (Buffered Channel)？": "为什么用缓冲通道？"
+    "2. 在发送任务结束后就立刻 close(jobs)，那如果 jobs 内的数据还没有被处理，不会出问题吗？": "提前关闭 jobs 会丢任务吗？"
+    "3. 为什么 wg.Wait() 和 close(results) 要单独放在一个 Goroutine 里？": "为什么单独等待并关闭 results？"
+    "4. 多个 worker 并发从 jobs 里取数据，不会出现取到同一个任务的情况吗？": "Worker 会重复取任务吗？"
+    "1. 如果其中一个任务导致 Worker Panic（崩溃）了怎么办？": "如何处理 Worker Panic？"
+    "2. 如何优雅地“提前关闭” Worker Pool？": "如何提前关闭 Worker Pool？"
+  electron-tiangong:
+    "多账号管理与本地状态存储": "多账号与本地存储"
+    "多账号隔离：一个 partition 配置就够了": "用 partition 隔离账号"
+    "状态持久化：一个 @persist 装饰器搞定": "用 @persist 持久化状态"
+    "账号信息的导出与导入": "导出与导入账号信息"
+    "Excel 话术导入与进程通信": "导入话术与进程通信"
+    "从 webContents 定位 Puppeteer Page": "定位 Puppeteer Page"
+    "自动填写与输入事件处理": "自动填写与输入事件"
+    "下载条件配置与账号任务调度": "下载条件与账号调度"
+    "报表生成、下载与文件归档": "报表生成、下载与归档"
+    "下载任务的状态管理与问题排查": "下载状态与问题排查"
+    "主任务、账号任务与文件任务": "主任务、账号与文件任务"
+    "基于 AsyncLocalStorage 的任务日志": "用 AsyncLocalStorage 记录日志"
