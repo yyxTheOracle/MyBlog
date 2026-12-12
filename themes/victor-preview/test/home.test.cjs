@@ -6,6 +6,32 @@ const { JSDOM } = require('jsdom');
 const { stripHTML } = require('hexo-util');
 const imageAssets = require('../image-assets.json');
 
+test('首页直接进入和刷新时揭幕，站内返回、历史导航、锚点和减少动态效果时跳过', () => {
+  const html = ejs.render(readFileSync(require.resolve('../layout/index.ejs'), 'utf8'), {
+    page: { current: 1 }, site: { posts: { sort: () => ({ toArray: () => [] }) } }, partial: () => '',
+  });
+  for (const [type, referrer, hash, reduced, play] of [
+    ['navigate', '', '', false, true],
+    ['navigate', 'https://elsewhere.test/', '', false, true],
+    ['reload', 'https://blog.test/post/example/', '', false, true],
+    ['navigate', 'https://blog.test/post/example/', '', false, false],
+    ['back_forward', '', '', false, false],
+    ['navigate', '', '#latest', false, false],
+    ['navigate', '', '', true, false],
+  ]) {
+    const dom = new JSDOM(html, { url: 'https://blog.test/' + hash, referrer: referrer || undefined, runScripts: 'outside-only' });
+    const { window } = dom;
+    const cover = window.document.querySelector('#home-cover');
+    assert.ok(cover?.hidden, '无脚本时也可以直接阅读首页');
+    assert.equal(cover.getAttribute('aria-hidden'), 'true');
+    window.performance.getEntriesByType = () => [{ type }];
+    window.matchMedia = () => ({ matches: reduced });
+    window.eval(cover.nextElementSibling.textContent);
+    assert.equal(!cover.hidden, play, [type, referrer, hash, reduced].join(' '));
+    window.close();
+  }
+});
+
 test('首页按发布日期倒序列出每篇文章，目录中不再显示归档入口和篇数', () => {
   // 用 16 篇验证新增文章也会出现，避免把当前总数写成显示上限。
   const posts = Array.from({ length: 16 }, (_, index) => ({

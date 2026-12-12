@@ -5,7 +5,9 @@ const { JSDOM } = require('jsdom');
 
 // JSDOM 不执行布局与真实输入模式，只模拟浏览器返回的几何和伪类状态。
 function page(kind) {
-  const dom = new JSDOM(`<div class="${kind}-list"><div class="${kind}-marker"></div><a class="${kind}-row" data-browse-row href="/a">甲</a><a class="${kind}-row" data-browse-row href="/b">乙</a></div>`, { runScripts: 'outside-only' });
+  const links = ['甲', '乙', '丙'].map(title =>
+    `<a class="${kind}-row" ${kind === 'browse' ? 'data-browse-row' : ''} href="/${title}"><span>${title}</span></a>`);
+  const dom = new JSDOM(`<div class="${kind}-list"><div class="${kind}-marker"></div>${links.join('')}</div>`, { runScripts: 'outside-only' });
   const { window } = dom;
   const document = window.document;
   const list = document.querySelector('div');
@@ -27,14 +29,45 @@ function page(kind) {
   window.eval(readFileSync(require.resolve('../source/js/article-list.js'), 'utf8'));
   return {
     window, document, rows, list, state, resize: () => resized(), close: () => window.close(),
-    pointer(row, type, pointerType = 'mouse') {
+    // 行间移动时，关联目标可能是另一行里的标题或箭头。
+    pointer(row, type, pointerType = 'mouse', relatedTarget = null) {
       state.hover = type === 'pointerenter' && pointerType !== 'touch' ? row : null;
-      const event = new window.Event(type);
+      const event = new window.MouseEvent(type, { relatedTarget });
       Object.defineProperty(event, 'pointerType', { value: pointerType });
       row.dispatchEvent(event);
     },
   };
 }
+
+test('底色只在相邻文章间滑动，跨行、重新进入和首次聚焦时直接定位', () => {
+  for (const kind of ['cursor', 'browse']) {
+    const p = page(kind);
+    const [first, second, last] = p.rows;
+    // 只检查是否启用行间过渡，实际运动由浏览器和系统动效偏好决定。
+    const tracking = () => p.list.classList.contains('tracking-row');
+    p.pointer(last, 'pointerenter');
+    assert.equal(tracking(), false);
+    p.pointer(last, 'pointerleave', 'mouse', second.firstElementChild);
+    p.pointer(second, 'pointerenter', 'mouse', last.firstElementChild);
+    assert.equal(tracking(), true);
+    p.pointer(second, 'pointerleave');
+    p.pointer(first, 'pointerenter');
+    assert.equal(tracking(), false);
+    p.pointer(first, 'pointerleave', 'mouse', last);
+    p.pointer(last, 'pointerenter', 'mouse', first);
+    assert.equal(tracking(), false);
+    assert.equal(p.list.style.getPropertyValue('--marker-y'), '200px');
+    p.pointer(last, 'pointerleave');
+    p.state.keyboard = true;
+    second.focus();
+    assert.equal(tracking(), false);
+    first.focus();
+    assert.equal(tracking(), true);
+    last.focus();
+    assert.equal(tracking(), false);
+    p.close();
+  }
+});
 
 test('两种文章列表默认不高亮，鼠标离开和普通点击焦点不会留下 hover', async () => {
   for (const kind of ['cursor', 'browse']) {

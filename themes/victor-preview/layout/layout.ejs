@@ -4,6 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
+  <% /* 在加载外部样式之前声明跨页过渡，保证浏览器在切换文档时能读到。 */ %>
+  <style>
+    @media (prefers-reduced-motion:no-preference) {
+      @view-transition { navigation:auto; }
+      ::view-transition-group(root) { animation-duration:.16s; }
+    }
+  </style>
   <% const archivePage = is_archive() || page.path.startsWith('archives/');
   const pageTitle = archivePage ? '文章归档' : is_category() ? '分类：' + page.category : is_tag() ? '标签：' + page.tag : page.title; %>
   <title><%= pageTitle ? pageTitle + ' | ' : '' %><%= config.title %></title>
