@@ -32,10 +32,10 @@ test('首页直接进入和刷新时揭幕，站内返回、历史导航、锚�
   }
 });
 
-test('首页按发布日期倒序列出每篇文章，目录中不再显示归档入口和篇数', () => {
-  // 用 16 篇验证新增文章也会出现，避免把当前总数写成显示上限。
+test('首页先到精选，再按年份倒序列出每篇文章，目录中不显示归档入口和篇数', () => {
+  // 16 篇跨过元旦，验证年份切换和新增文章都不会截断目录。
   const posts = Array.from({ length: 16 }, (_, index) => ({
-    date: new Date(Date.UTC(2026, 0, index + 1)), title: `文章 ${index + 1}`,
+    date: new Date(Date.UTC(2025, 11, index + 24)), title: `文章 ${index + 1}`,
     path: `/post/${index + 1}/`, tags: { toArray: () => [] },
   }));
   const html = ejs.render(readFileSync(require.resolve('../layout/index.ejs'), 'utf8'), {
@@ -44,11 +44,26 @@ test('首页按发布日期倒序列出每篇文章，目录中不再显示归�
         toArray: () => [...posts].sort((a, b) => direction * (a[field] - b[field])),
       }),
     } },
-    partial: () => '', url_for: value => value, date: value => value.toISOString().slice(0, 10),
+    partial: () => '', url_for: value => value,
+    date: (value, format) => value.toISOString().slice(0, format === 'YYYY' ? 4 : 10),
   });
   const dom = new JSDOM(html);
   try {
-    const section = dom.window.document.querySelector('#latest');
+    const document = dom.window.document;
+    const section = document.querySelector('#latest');
+    assert.equal(document.querySelector('.primary-link').hash, '#featured');
+    const jump = document.querySelector('#featured .year-jump');
+    assert.equal(jump.hash, '#latest');
+    assert.equal(jump.textContent.trim(), '全部文章');
+    assert.ok(jump.querySelector('svg[aria-hidden="true"] path'));
+    assert.deepEqual([...section.querySelectorAll('.year-rail a')].map(link => link.hash),
+      ['#featured', '#year-2026', '#year-2025']);
+    for (const year of ['2026', '2025']) {
+      const group = section.querySelector('#year-' + year);
+      assert.equal(group.querySelector('h3').textContent, year);
+      assert.equal(group.querySelectorAll('time').length, 8);
+      for (const time of group.querySelectorAll('time')) assert.equal(time.dateTime.slice(0, 4), year);
+    }
     const links = [...section.querySelectorAll('a[href^="/post/"]')];
     assert.deepEqual(links.map(link => [link.querySelector('h3').textContent, link.getAttribute('href')]),
       [...posts].reverse().map(post => [post.title, post.path]));
@@ -57,6 +72,48 @@ test('首页按发布日期倒序列出每篇文章，目录中不再显示归�
     assert.doesNotMatch(section.textContent, /\d+\s*篇/);
   } finally {
     dom.window.close();
+  }
+});
+
+test('年份栏跟随滚动，页底仍可选中倒数第二年，减少动效时不追踪光晕', () => {
+  const dom = new JSDOM(`<header class="site-header"></header>
+    <main class="home-shell"><div class="home-intro"></div><section id="featured"></section>
+    <nav class="year-rail"><a href="#featured"></a><a href="#year-2026"></a><a href="#year-2024"></a></nav>
+    <section id="year-2026"></section><section id="year-2024"></section></main>`,
+    { url: 'https://blog.test/', runScripts: 'outside-only' });
+  const { window } = dom;
+  const { document } = window;
+  try {
+    // 模拟固定页眉下的可视区域和浏览器合并的下一帧。
+    let update;
+    window.requestAnimationFrame = callback => { update = callback; return 1; };
+    window.ResizeObserver = class { observe() {} };
+    window.matchMedia = () => ({ matches: false });
+    Object.defineProperty(document.documentElement, 'scrollHeight', { value: 1200 });
+    Object.defineProperty(document.querySelector('header'), 'offsetHeight', { value: 60 });
+    document.querySelector('#year-2026').getBoundingClientRect = () => ({ top: 600 - window.scrollY });
+    document.querySelector('#year-2024').getBoundingClientRect = () => ({ top: 900 - window.scrollY });
+    window.innerHeight = 500;
+    window.eval(readFileSync(require.resolve('../source/js/home.js'), 'utf8'));
+    const current = () => document.querySelector('.year-rail [aria-current="location"]').hash;
+    assert.equal(current(), '#featured');
+    window.scrollY = 510;
+    window.dispatchEvent(new window.Event('scroll'));
+    update();
+    assert.equal(current(), '#year-2026');
+    window.innerHeight = 690;
+    window.dispatchEvent(new window.Event('resize'));
+    update();
+    assert.equal(current(), '#year-2024');
+    window.location.hash = '#year-2026';
+    window.dispatchEvent(new window.Event('hashchange'));
+    update();
+    assert.equal(current(), '#year-2026');
+    const intro = document.querySelector('.home-intro');
+    intro.dispatchEvent(new window.MouseEvent('pointermove', { clientX: 30 }));
+    assert.equal(intro.style.getPropertyValue('--light-x'), '');
+  } finally {
+    window.close();
   }
 });
 
