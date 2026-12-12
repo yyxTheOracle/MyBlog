@@ -4,16 +4,21 @@ const { test } = require('node:test');
 const { JSDOM } = require('jsdom');
 
 const script = readFileSync(require.resolve('../source/js/project-video.js'), 'utf8');
+const videoMarkup = readFileSync(require.resolve('../layout/index.ejs'), 'utf8').match(/<video id="project-demo"[\s\S]*?<\/video>/)[0];
 
 // 只模拟媒体播放和可见性边界，不读取视频文件或访问网络。
-function player({ reduced = false, observer = true, playResult = () => Promise.resolve() } = {}) {
-  const dom = new JSDOM('<video id="project-demo" muted loop playsinline controls preload="none"></video>', {
+function player({ reduced = false, observer = true, opening = false, playResult = () => Promise.resolve() } = {}) {
+  const dom = new JSDOM(`<div class="home-shell">${videoMarkup}</div>`, {
     url: 'http://localhost:4302/', runScripts: 'outside-only',
   });
   const { window } = dom;
   const video = window.document.querySelector('video');
   const state = { paused: true, hidden: false, plays: 0 };
   let observe;
+  let observePoster;
+  const arrival = new window.EventTarget();
+  arrival.animationName = 'home-arrive';
+  window.document.querySelector('.home-shell').getAnimations = () => opening ? [arrival] : [];
   const media = { matches: reduced, addEventListener: (_, callback) => { media.change = callback; } };
   window.matchMedia = () => media;
   Object.defineProperty(window.document, 'hidden', { get: () => state.hidden });
@@ -31,15 +36,19 @@ function player({ reduced = false, observer = true, playResult = () => Promise.r
   };
   if (observer) {
     window.IntersectionObserver = class {
-      constructor(callback) {
-        observe = callback;
+      constructor(callback, options) {
+        if (options?.rootMargin) observePoster = callback;
+        else observe = callback;
       }
       observe() {}
+      disconnect() { observePoster = null; }
     };
   }
   window.eval(script);
   return {
     video, state, media,
+    near(value) { observePoster?.([{ isIntersecting: value }]); },
+    reveal(type) { arrival.dispatchEvent(new window.Event(type)); },
     visible(ratio) { observe([{ isIntersecting: ratio > 0, intersectionRatio: ratio }]); },
     hidden(value) {
       state.hidden = value;
@@ -57,6 +66,35 @@ async function settle() {
 test('没有 IntersectionObserver 时保留原生 controls 兜底', () => {
   const p = player({ observer: false });
   assert.equal(p.video.controls, true);
+  assert.equal(p.video.getAttribute('poster'), '/assets/electron-tiangong/reply-demo-poster.webp');
+  assert.equal(p.state.plays, 0);
+  p.close();
+});
+
+test('接近视口才加载 WebP 封面，此时不预取视频或触发播放', () => {
+  const p = player();
+  p.near(false);
+  assert.equal(p.video.hasAttribute('poster'), false);
+  p.near(true);
+  assert.equal(p.video.getAttribute('poster'), '/assets/electron-tiangong/reply-demo-poster.webp');
+  assert.equal(p.video.preload, 'none');
+  assert.equal(p.state.plays, 0);
+  p.close();
+});
+
+test('首屏可见时等揭幕结束或跳过才自动播放，期间已离屏则不播放', () => {
+  for (const type of ['finish', 'cancel']) {
+    const p = player({ opening: true });
+    p.visible(1);
+    assert.equal(p.state.plays, 0);
+    p.reveal(type);
+    assert.equal(p.state.plays, 1);
+    p.close();
+  }
+  const p = player({ opening: true });
+  p.visible(1);
+  p.visible(0);
+  p.reveal('finish');
   assert.equal(p.state.plays, 0);
   p.close();
 });

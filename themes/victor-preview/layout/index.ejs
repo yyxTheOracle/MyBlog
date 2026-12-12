@@ -24,6 +24,8 @@
   (() => {
     const type = performance.getEntriesByType('navigation')[0]?.type;
     if (location.hash || type === 'back_forward' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    // 网络等待已经超过一整段揭幕时间时，直接展示首页。
+    if (performance.now() >= 1650) return;
     if (type !== 'reload' && document.referrer.startsWith(location.origin + '/')) return;
     document.getElementById('home-cover').hidden = false;
   })();
@@ -53,7 +55,7 @@
       <article class="featured-post featured-main">
         <% /* 演示独立于文章链接，原生控件仅作为脚本不可用时的兜底。 */ %>
         <figure class="project-demo">
-          <video id="project-demo" width="2560" height="1550" muted loop playsinline controls preload="none" poster="/assets/electron-tiangong/reply-demo-poster.jpg" aria-label="天工批量填写好评回复的操作演示">
+          <video id="project-demo" width="2560" height="1550" muted loop playsinline controls preload="none" data-poster="/assets/electron-tiangong/reply-demo-poster.webp" aria-label="天工批量填写好评回复的操作演示">
             <source src="/assets/electron-tiangong/reply-demo.mp4" type="video/mp4">
             <a href="/assets/electron-tiangong/reply-demo.mp4">查看操作演示</a>
           </video>

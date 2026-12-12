@@ -1,6 +1,21 @@
 # 标题字体：Noto Serif SC 700
 
-页面以 `Victor Serif` 作为 CSS 别名，字体二进制未修改。由 Google Fonts 官方分发的完整 700 字重 WOFF2 分片组成，无 `text=` 标题子集；浏览器按原有 `unicode-range` 下载当前页面所需分片。
+页面以 `Victor Serif` 作为 CSS 别名。首页使用一份本地精简字体，其余使用宋体的页面按 `unicode-range` 加载 Google Fonts 官方分片。
+
+## 首页字体
+
+`victor-serif-home-v1.woff2` 由下方原版分片合并、裁剪，内部名称为 Victor Serif Home，沿用 SIL OFL 1.1，保留原版权信息和许可证地址。首页通过 `../css/home.css` 声明并预加载这一个文件。开屏、主标题、轮换词、精选文章和时间轴标题共用 223 个码位，共 39,632 bytes。标题里的 😝 和后续新增的未收录文字会回退到系统字体。
+
+日常发布无需 Python。需要补字时，在仓库根目录执行以下命令。先构建首页，以便脚本提取最新标题。每次更新请使用新的版本号，同时更新 `home.css`、`layout.ejs` 和字体测试中的文件名，避免浏览器继续使用旧缓存。
+
+```sh
+npm run build
+python3 -m venv /tmp/victor-blog-font
+/tmp/victor-blog-font/bin/python -m pip install fonttools==4.60.2 brotli==1.2.1
+/tmp/victor-blog-font/bin/python tools/subset-home-font.py themes/victor-preview/source/fonts/victor-serif-home-v2.woff2
+```
+
+## 官方分片
 
 - CSS 来源：https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@700&display=swap
 - 字体来源：`https://fonts.gstatic.com/s/notoserifsc/v36/`（各文件精确地址见下表）
@@ -15,9 +30,7 @@
 
 文件名中的 `v36` 标识这套官方字体版本。`source/vercel.json` 为这些版本化字体设置一年浏览器缓存；修改字体二进制时必须使用新版本的文件名，并同步 CSS、预加载与缓存规则，不能覆盖原 URL。
 
-首页仅预加载大标题和「生活／想法／日常」轮换词所需的 `093 / 095 / 096 / 097` 四个分片（合计 161,820 bytes），其他页面继续按需下载。修改首页大标题或轮换词时，应重新核对分片覆盖；不要预加载全部字库。
-
-校验：101 个文件均为有效 WOFF2，使用 Node 内置 Brotli 解压并读取实际 cmap，同时核对 CSS unicode-range。当前 15 篇文章标题、分类与标签、首页「生活／想法／日常」轮换词及页面标题共 235 个非空白字符，文字字形无缺失；标题中的 😝 继续由系统 emoji 字体显示。上述全部标题涉及 14 个范围分片，共 557,172 bytes，单页仅按其自身字形范围请求。
+校验时，101 个文件均为有效 WOFF2，使用 Node 内置 Brotli 解压并读取实际 cmap，同时核对 CSS unicode-range。原首页的字形共涉及 14 个范围分片，合计 557,172 bytes，其中 `093 / 095 / 096 / 097` 四个预加载分片合计 161,820 bytes。
 
 | 本地文件 | 官方 URL |
 | --- | --- |

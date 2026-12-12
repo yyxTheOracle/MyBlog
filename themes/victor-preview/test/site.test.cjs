@@ -82,11 +82,29 @@ test('回顶入口独立于文章目录，保留可见文字，首页不输出�
   });
   const dom = new JSDOM(ejs.render(layout, {
     body, page: { path: '' }, config: { title: '博客', description: '博客介绍' },
+    home_styles: require('../scripts/home-styles'),
     is_home: () => true, is_post: () => false, is_archive: () => false,
     is_category: () => false, is_tag: () => false, open_graph: () => '', date: () => '2026',
   }));
   assert.equal(dom.window.document.querySelector('.back-top'), null);
+  assert.equal(dom.window.document.querySelectorAll('link[rel="stylesheet"]').length, 0);
+  assert.match(dom.window.document.head.textContent, /@keyframes cover-lift/);
   dom.window.close();
+});
+
+test('仅在正文有公式时加载对应的数学样式', () => {
+  for (const [body, expected] of [
+    ['<p>普通正文</p>', []],
+    ['<span class="katex-display"></span>', ['katex']],
+    ['<mjx-container jax="SVG"></mjx-container>', ['hexo-math']],
+  ]) {
+    const html = ejs.render(layout, {
+      body, page: { path: 'test/' }, config: { title: '博客', description: '' },
+      is_home: () => false, is_post: () => false, is_archive: () => false,
+      is_category: () => false, is_tag: () => false, open_graph: () => '', date: () => '2026',
+    });
+    assert.deepEqual([...html.matchAll(/cdn\.jsdelivr\.net\/npm\/([\w-]+)@/g)].map(match => match[1]), expected);
+  }
 });
 
 test('回顶始终保留，滚动时进度只计正文并限制在 0% 到 100%', () => {

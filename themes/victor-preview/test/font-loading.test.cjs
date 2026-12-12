@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { readFileSync, existsSync } = require('node:fs');
+const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { test } = require('node:test');
 const ejs = require('ejs');
@@ -15,23 +15,27 @@ test('只有首页首屏提前下载标题必需的字体，分页和其他页�
   ]) {
     // 通过真实模板验证页面范围，避免把首页字体也强制下载到文章阅读页。
     const dom = new JSDOM(ejs.render(layout, {
-      body: '', page: { path, current, type }, config: { title: '博客', description: '' },
+      body: '', page: { path, current, type }, config: { title: '博客', description: '' }, home_styles: () => '',
       is_home: () => home, is_post: () => false, is_archive: () => path === 'archives/',
       is_category: () => false, is_tag: () => false, open_graph: () => '', date: () => '2026',
     }));
     try {
       const links = [...dom.window.document.querySelectorAll('link[rel="preload"][as="font"]')];
-      const expected = home && current !== 2 ? ['093', '095', '096', '097'] : [];
-      assert.deepEqual(links.map(link => link.getAttribute('href')),
-        expected.map(id => `/fonts/noto-serif-sc-v36-700-${id}.woff2`));
-      const css = readFileSync(require.resolve('../source/css/fonts.css'), 'utf8');
+      const firstPage = home && current !== 2;
+      const expected = firstPage ? ['/fonts/victor-serif-home-v1.woff2'] : [];
+      assert.deepEqual(links.map(link => link.getAttribute('href')), expected);
+      const fullFontCss = dom.window.document.querySelector('link[href="/css/fonts.css"]');
+      assert.equal(Boolean(fullFontCss), current === 2 || path === 'archives/' || type === 'about');
+      const css = readFileSync(require.resolve('../source/css/home.css'), 'utf8');
       for (const link of links) {
         const href = link.getAttribute('href');
         assert.equal(link.getAttribute('type'), 'font/woff2');
         assert.ok(link.hasAttribute('crossorigin'), '预加载必须与实际字体请求使用相同的 CORS 模式');
-        assert.ok(existsSync(resolve(__dirname, '../source', href.slice(1))));
+        const font = readFileSync(resolve(__dirname, '../source', href.slice(1)));
+        assert.equal(font.toString('ascii', 0, 4), 'wOF2');
+        assert.ok(font.length < 161820, '首页字体应小于原先四个预加载分片的总大小');
         assert.ok(css.includes(`url(${href})`), '预加载与 CSS 复用同一 URL，避免重复下载');
-        assert.ok(layout.indexOf(href) < layout.indexOf('href="/css/site.css"'));
+        assert.ok(dom.window.document.head.contains(link));
       }
     } finally {
       dom.window.close();

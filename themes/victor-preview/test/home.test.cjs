@@ -10,8 +10,9 @@ test('首页直接进入和刷新时揭幕，站内返回、历史导航、锚�
   const html = ejs.render(readFileSync(require.resolve('../layout/index.ejs'), 'utf8'), {
     page: { current: 1 }, site: { posts: { sort: () => ({ toArray: () => [] }) } }, partial: () => '',
   });
-  for (const [type, referrer, hash, reduced, play] of [
+  for (const [type, referrer, hash, reduced, play, elapsed = 100] of [
     ['navigate', '', '', false, true],
+    ['navigate', '', '', false, false, 1650],
     ['navigate', 'https://elsewhere.test/', '', false, true],
     ['reload', 'https://blog.test/post/example/', '', false, true],
     ['navigate', 'https://blog.test/post/example/', '', false, false],
@@ -25,6 +26,7 @@ test('首页直接进入和刷新时揭幕，站内返回、历史导航、锚�
     assert.ok(cover?.hidden, '无脚本时也可以直接阅读首页');
     assert.equal(cover.getAttribute('aria-hidden'), 'true');
     window.performance.getEntriesByType = () => [{ type }];
+    window.performance.now = () => elapsed;
     window.matchMedia = () => ({ matches: reduced });
     window.eval(cover.nextElementSibling.textContent);
     assert.equal(!cover.hidden, play, [type, referrer, hash, reduced].join(' '));

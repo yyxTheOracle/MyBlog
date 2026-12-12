@@ -211,6 +211,20 @@ deploy:
   # branch: pages
   # 百度尚未完成站点验证，默认发布流程不执行 baidu_url_submitter。
 
+# hexo-math 默认给每页注入两份外站样式。交给主题按实际公式标记加载。
+math:
+  katex:
+    css: false
+    options:
+      throwOnError: false
+  mathjax:
+    css: false
+    options:
+      conversion:
+        display: false
+      tex: {}
+      svg: {}
+
 # Mermaid
 mermaid:
   enable: true

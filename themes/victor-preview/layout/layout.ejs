@@ -22,12 +22,9 @@
   <% if (is_tag()) { %><link rel="canonical" href="<%= full_url_for(page.path.replace(/index\.html$/, '')) %>"><% } %>
   <link rel="icon" href="/img/favicon.ico">
   <link rel="alternate" type="application/atom+xml" title="RSS" href="/atom.xml">
-  <% if (is_home() && (!page.current || page.current === 1)) { %>
-    <% /* 首页大标题及轮换词只需这四个分片，提前下载以省去等待字体 CSS 的时间。 */ %>
-    <link rel="preload" as="font" type="font/woff2" href="/fonts/noto-serif-sc-v36-700-093.woff2" crossorigin>
-    <link rel="preload" as="font" type="font/woff2" href="/fonts/noto-serif-sc-v36-700-095.woff2" crossorigin>
-    <link rel="preload" as="font" type="font/woff2" href="/fonts/noto-serif-sc-v36-700-096.woff2" crossorigin>
-    <link rel="preload" as="font" type="font/woff2" href="/fonts/noto-serif-sc-v36-700-097.woff2" crossorigin>
+  <% const isLanding = is_home() && (!page.current || page.current === 1); %>
+  <% if (isLanding) { %>
+    <link rel="preload" as="font" type="font/woff2" href="/fonts/victor-serif-home-v1.woff2" crossorigin>
   <% } %>
   <script>
     // 首次访问默认深色，只有主动选择跟随系统时才读取系统配色。
@@ -37,12 +34,18 @@
       document.documentElement.dataset.theme = light ? 'light' : 'dark';
     } catch (_) { document.documentElement.dataset.theme = 'dark'; }
   </script>
-  <link rel="stylesheet" href="/css/site.css">
-  <% if (is_home() && (!page.current || page.current === 1)) { %>
-    <link rel="stylesheet" href="/css/avatar-dive.css">
-    <link rel="stylesheet" href="/css/home.css">
+  <% if (isLanding) { %>
+    <style><%- home_styles() %></style>
     <script defer src="/js/avatar-dive.js"></script>
     <script defer src="/js/home.js"></script>
+  <% } else { %>
+    <link rel="stylesheet" href="/css/site.css">
+  <% } %>
+  <% if (body.includes('class="katex')) { %>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.12.0/dist/katex.min.css">
+  <% } %>
+  <% if (body.includes('<mjx-container')) { %>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/hexo-math@4.0.0/dist/style.css">
   <% } %>
   <% if (is_post()) { %>
     <link rel="stylesheet" href="/css/article-media.css">
@@ -55,8 +58,10 @@
   <% } %>
   <% /* 仅浏览入口需要宋体目录与反馈脚本，文章阅读页继续使用原有样式。 */ %>
   <% if (is_home() || archivePage || is_category() || is_tag() || page.type === 'categories') { %>
-    <link rel="stylesheet" href="/css/fonts.css">
-    <link rel="stylesheet" href="/css/browse.css">
+    <% if (!isLanding) { %>
+      <link rel="stylesheet" href="/css/fonts.css">
+      <link rel="stylesheet" href="/css/browse.css">
+    <% } %>
     <script defer src="/js/article-list.js"></script>
   <% } %>
   <script defer src="/js/site.js"></script>
