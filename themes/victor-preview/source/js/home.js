@@ -1,19 +1,6 @@
 (() => {
   'use strict';
 
-  const intro = document.querySelector('.home-intro');
-  const motion = matchMedia('(prefers-reduced-motion: no-preference)');
-
-  // 光晕跟随首屏内的指针，不接管潜水头像的拖动事件。
-  function moveLight(event) {
-    if (!motion.matches) return;
-    const rect = intro.getBoundingClientRect();
-    intro.style.setProperty('--light-x', (event.clientX - rect.left) + 'px');
-    intro.style.setProperty('--light-y', (event.clientY - rect.top) + 'px');
-  }
-  intro.addEventListener('pointermove', moveLight);
-  intro.addEventListener('pointerdown', moveLight);
-
   const header = document.querySelector('.site-header');
   const rail = document.querySelector('.year-rail');
   const narrow = matchMedia('(max-width:800px)');

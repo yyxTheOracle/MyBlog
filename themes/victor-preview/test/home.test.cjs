@@ -77,7 +77,7 @@ test('首页先到精选，再按年份倒序列出每篇文章，目录中不�
   }
 });
 
-test('年份栏跟随滚动，页底仍可选中倒数第二年，减少动效时不追踪光晕', () => {
+test('年份栏跟随滚动，页底仍可选中倒数第二年，首屏背景不跟随指针', () => {
   const dom = new JSDOM(`<header class="site-header"></header>
     <main class="home-shell"><div class="home-intro"></div><section id="featured"></section>
     <nav class="year-rail"><a href="#featured"></a><a href="#year-2026"></a><a href="#year-2024"></a></nav>
@@ -90,7 +90,7 @@ test('年份栏跟随滚动，页底仍可选中倒数第二年，减少动效�
     let update;
     window.requestAnimationFrame = callback => { update = callback; return 1; };
     window.ResizeObserver = class { observe() {} };
-    window.matchMedia = () => ({ matches: false });
+    window.matchMedia = query => ({ matches: query.includes('no-preference') });
     Object.defineProperty(document.documentElement, 'scrollHeight', { value: 1200 });
     Object.defineProperty(document.querySelector('header'), 'offsetHeight', { value: 60 });
     document.querySelector('#year-2026').getBoundingClientRect = () => ({ top: 600 - window.scrollY });
@@ -112,8 +112,11 @@ test('年份栏跟随滚动，页底仍可选中倒数第二年，减少动效�
     update();
     assert.equal(current(), '#year-2026');
     const intro = document.querySelector('.home-intro');
-    intro.dispatchEvent(new window.MouseEvent('pointermove', { clientX: 30 }));
-    assert.equal(intro.style.getPropertyValue('--light-x'), '');
+    for (const type of ['pointerdown', 'pointermove']) {
+      intro.dispatchEvent(new window.MouseEvent(type, { clientX: 30, clientY: 40 }));
+      assert.equal(intro.style.getPropertyValue('--light-x'), '');
+      assert.equal(intro.style.getPropertyValue('--light-y'), '');
+    }
   } finally {
     window.close();
   }

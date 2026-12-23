@@ -25,6 +25,9 @@
   <% const isLanding = is_home() && (!page.current || page.current === 1); %>
   <% if (isLanding) { %>
     <link rel="preload" as="font" type="font/woff2" href="/fonts/victor-serif-home-v1.woff2" crossorigin>
+    <% /* 与 home.css 共用断点，窄屏只请求小图。 */ %>
+    <link rel="preload" as="image" href="/img/underwater-1080.webp" media="(max-width:800px)" fetchpriority="high">
+    <link rel="preload" as="image" href="/img/underwater.webp" media="(width > 800px)" fetchpriority="high">
   <% } %>
   <script>
     // 首次访问默认深色，只有主动选择跟随系统时才读取系统配色。
@@ -36,6 +39,7 @@
   </script>
   <% if (isLanding) { %>
     <style><%- home_styles() %></style>
+    <script defer src="/js/ocean.js"></script>
     <script defer src="/js/avatar-dive.js"></script>
     <script defer src="/js/home.js"></script>
   <% } else { %>

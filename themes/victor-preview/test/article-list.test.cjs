@@ -69,32 +69,18 @@ test('底色只在相邻文章间滑动，跨行、重新进入和首次聚焦�
   }
 });
 
-test('精选光斑相对卡片定位，每帧取最后一次移动，触屏和减少动态不跟随', () => {
-  const dom = new JSDOM('<a class="featured-post" href="/a"><h3>随笔</h3></a>', { runScripts: 'outside-only' });
-  const { window } = dom;
-  const card = window.document.querySelector('a');
-  card.getBoundingClientRect = () => ({ left: 50, top: 90 });
-  const frames = [];
-  const canFollow = { matches: true };
-  window.matchMedia = () => canFollow;
-  window.requestAnimationFrame = callback => frames.push(callback);
-  window.eval(readFileSync(require.resolve('../source/js/article-list.js'), 'utf8'));
-  // 在子元素上移动时也以整张卡片为坐标系。
-  function move(x, pointerType = 'mouse') {
-    const event = new window.MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: 140 });
-    Object.defineProperty(event, 'pointerType', { value: pointerType });
-    card.querySelector('h3').dispatchEvent(event);
+test('桌面鼠标在精选卡片里移动时，卡片背景保持不动', () => {
+  const { window } = new JSDOM('<a class="featured-post"><h3>随笔</h3></a>', { runScripts: 'outside-only' });
+  try {
+    const card = window.document.querySelector('.featured-post');
+    window.matchMedia = () => ({ matches: true });
+    window.requestAnimationFrame = callback => callback();
+    window.eval(readFileSync(require.resolve('../source/js/article-list.js'), 'utf8'));
+    card.querySelector('h3').dispatchEvent(new window.MouseEvent('pointermove', { bubbles: true, clientX: 100 }));
+    assert.equal(card.style.getPropertyValue('--spot'), '');
+  } finally {
+    window.close();
   }
-  move(80);
-  move(110);
-  assert.equal(frames.length, 1);
-  frames.shift()();
-  assert.equal(card.style.getPropertyValue('--spot'), '60px 50px');
-  move(130, 'touch');
-  canFollow.matches = false;
-  move(170);
-  assert.equal(frames.length, 0);
-  window.close();
 });
 
 test('两种文章列表默认不高亮，鼠标离开和普通点击焦点不会留下 hover', async () => {

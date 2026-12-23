@@ -13,6 +13,33 @@
     else window.addEventListener('resize', updateHeaderHeight);
   }
 
+  // 底色跟随链接的实际点击范围，手机横排和桌面居中导航共用同一套定位。
+  const nav = header?.querySelector('.site-nav');
+  if (nav) {
+    function markNav(link) {
+      if (link) {
+        const { offsetLeft, offsetWidth } = link;
+        nav.style.setProperty('--nav-x', offsetLeft + 'px');
+        nav.style.setProperty('--nav-width', offsetWidth + 'px');
+      }
+      nav.style.setProperty('--nav-active', link ? 1 : 0);
+    }
+    // 离开导航时优先保留键盘焦点，文章页没有选中项则淡出底色。
+    function restoreNav() {
+      markNav(nav.querySelector('a:focus') || nav.querySelector('a[aria-current]'));
+    }
+    nav.querySelectorAll('a').forEach(link => {
+      link.addEventListener('pointerenter', event => {
+        if (event.pointerType !== 'touch') markNav(link);
+      });
+      link.addEventListener('focus', () => markNav(link));
+      link.addEventListener('blur', restoreNav);
+    });
+    nav.addEventListener('pointerleave', restoreNav);
+    window.addEventListener('resize', restoreNav);
+    restoreNav();
+  }
+
   const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
   const themeOptions = [...document.querySelectorAll('input[name="theme-mode"]')];
   const diagrams = [...document.querySelectorAll('.mermaid')].map((element) => {
@@ -112,6 +139,7 @@
 
   applyTheme();
   if (!diagramRevision) renderDiagrams();
+  let themeTransition;
   themeOptions.forEach((option) => option.addEventListener('change', () => {
     if (!option.checked) return;
     themeMode = option.value;
@@ -124,7 +152,16 @@
     }
     const { left, top, width, height } = option.closest('label').getBoundingClientRect();
     root.style.setProperty('--theme-origin', `${left + width / 2}px ${top + height / 2}px`);
-    document.startViewTransition(applyTheme);
+    root.classList.add('switching-theme');
+    const current = document.startViewTransition(applyTheme);
+    themeTransition = current;
+    current.finished.finally(() => {
+      // 快速连点会跳过前一次动画，旧动画结束时不能清掉新动画的圆心。
+      if (current !== themeTransition) return;
+      root.classList.remove('switching-theme');
+      root.style.removeProperty('--theme-origin');
+      themeTransition = null;
+    });
   }));
   systemTheme.addEventListener('change', () => {
     if (themeMode === 'system') applyTheme();
@@ -137,6 +174,7 @@
     const current = word.querySelector('.hero-word-current');
     const next = word.querySelector('.hero-word-next');
     const words = word.dataset.words.split(',');
+    const motionControl = document.querySelector('.ocean-motion');
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let visible = false;
     let index = 0;
@@ -146,7 +184,9 @@
     function scheduleFlip() {
       clearTimeout(timer);
       word.classList.remove('is-flipping');
-      if (visible && !document.hidden && !reducedMotion.matches) timer = setTimeout(flip, 1200);
+      if (visible && !document.hidden && !reducedMotion.matches && !motionControl?.hasAttribute('data-paused')) {
+        timer = setTimeout(flip, 1200);
+      }
     }
 
     // CSS 完成一次 400ms 翻转后，再把新词变为静态层，下一轮只更新隐藏层。
@@ -165,6 +205,8 @@
       scheduleFlip();
     });
     observer.observe(word);
+    // 海景脚本先更新按钮状态，轮换词和鱼群共用一个暂停入口。
+    motionControl?.addEventListener('click', scheduleFlip);
     document.addEventListener('visibilitychange', scheduleFlip);
     reducedMotion.addEventListener('change', scheduleFlip);
   }
@@ -347,6 +389,7 @@
         ? Math.max(0, Math.min(1, -top / (height - viewport)))
         : Number(bottom <= viewport);
       backTop.style.setProperty('--reading-progress', `${progress * 100}%`);
+      header?.style.setProperty('--read', progress);
       backTop.setAttribute('aria-label', `回到顶部（已阅读 ${Math.round(progress * 100)}%）`);
       backTop.classList.toggle('is-visible', window.scrollY > 130);
     }
@@ -373,7 +416,7 @@
     try { return decodeURIComponent(hash.slice(1)); } catch { return hash.slice(1); }
   }
 
-  // 按实际行高对齐细线。只滚动目录，避免 scrollIntoView 连带移动正文。
+  // 高亮包含链接自身的上下留白，换行时随整行增高。只滚动目录，不连带移动正文。
   function revealTocLink(link, container) {
     if (!link || !container) return;
     const bounds = container.getBoundingClientRect();
@@ -381,9 +424,8 @@
     const item = link.getBoundingClientRect();
     const list = link.closest('.toc');
     if (list) {
-      const inset = container === tocNav ? 6 : 11;
-      list.style.setProperty('--marker-top', `${item.top - list.getBoundingClientRect().top + inset}px`);
-      list.style.setProperty('--marker-height', `${item.height - 2 * inset}px`);
+      list.style.setProperty('--marker-top', `${item.top - list.getBoundingClientRect().top}px`);
+      list.style.setProperty('--marker-height', `${item.height}px`);
     }
     const pad = list ? Math.min(44, bounds.height * .17) : 8;
     if (item.top < bounds.top + pad) container.scrollTop += item.top - bounds.top - pad;

@@ -1,5 +1,18 @@
 <h1 id="home-title">
   <% /* 读屏始终读到完整标题，不重复播报轮换中的词语。 */ %>
   <span class="sr-only">写代码，也记录生活。</span>
-  <span class="hero-title-visual" aria-hidden="true">写代码，<br>也记录<span class="hero-word-ending"><span id="hero-word" class="hero-word" data-words="生活,想法,日常"><span class="hero-word-current">生活</span><span class="hero-word-next">想法</span></span><span class="hero-title-period">。</span></span></span>
+  <% /* 只分拆视觉层。换行留在脚本标签内，避免汉字间出现额外空格。 */ %>
+  <span class="hero-title-visual" aria-hidden="true"><%
+    for (const [index, char] of [...'写代码，也记录'].entries()) {
+      %><span class="hero-char" style="--order:<%= index %>"><%= char %></span><%
+      if (char === '，') { %><br><% }
+    }
+  %><span class="hero-word-ending">
+      <span id="hero-word" class="hero-word" data-words="生活,想法,日常">
+        <span class="hero-word-current">生活</span>
+        <span class="hero-word-next">想法</span>
+      </span>
+      <span class="hero-title-period">。</span>
+    </span>
+  </span>
 </h1>

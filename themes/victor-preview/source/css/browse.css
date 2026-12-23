@@ -25,7 +25,24 @@
 .archive-group h2 { margin:0 0 12px; padding:0 24px; font:700 26px/1.4 'Victor Serif','Songti SC',serif; letter-spacing:0; }
 /* 轻卡片只承载分类入口，标签保留文字链接，不添加文章预览。 */
 .category-links { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; max-width:860px; }
-.category-link { display:flex; flex-direction:column; justify-content:space-between; gap:20px; min-width:0; min-height:126px; padding:24px 28px; color:var(--text); background:var(--surface); border-radius:12px; transition:background-color 180ms ease; }
+.category-link { position:relative; isolation:isolate; overflow:hidden; display:flex; flex-direction:column; justify-content:space-between; gap:20px; min-width:0; min-height:126px; padding:24px 28px; color:var(--text); background:var(--surface); border-radius:12px; transition:background-color 180ms ease; }
+/* 同一段海流取不同波峰。左侧为分类名留白，下方让出篇数和箭头。 */
+@supports (mask-image:linear-gradient(black,transparent)) {
+  .category-link::before {
+    content:""; position:absolute; inset:0 -12% 36% 0; z-index:-1; pointer-events:none;
+    background:linear-gradient(90deg,transparent max(25%,104px),var(--accent) 90%);
+    mask:url(/img/tidal-lines.svg) var(--crest,left) center/max(170%,285px) 100% no-repeat;
+    opacity:.34;
+  }
+  .category-link:nth-child(even)::before { --crest:right; }
+  .category-link:nth-child(n+3)::before { scale:1 -1; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .category-link::before { transition:transform .65s cubic-bezier(.2,.8,.2,1),opacity .35s; }
+  .category-link:is(:hover,:focus-visible)::before { transform:translateX(-7%); opacity:.5; }
+  .browse-arrow { transition:transform .32s cubic-bezier(.2,1.4,.35,1),stroke .16s; }
+  .browse-row:is(.is-active,:focus-visible) .browse-arrow { transform:translateX(4px); }
+}
 .category-link h2 { margin:0; font:700 24px/1.4 'Victor Serif','Songti SC',serif; letter-spacing:0; }
 .category-count { color:color-mix(in srgb,var(--muted) 80%,var(--text)); font-size:13px; font-weight:400; line-height:1.6; white-space:nowrap; }
 .category-tail { display:flex; align-items:center; justify-content:space-between; gap:24px; }

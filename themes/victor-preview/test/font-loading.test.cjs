@@ -7,7 +7,7 @@ const { JSDOM } = require('jsdom');
 
 const layout = readFileSync(require.resolve('../layout/layout.ejs'), 'utf8');
 
-test('只有首页首屏提前下载标题必需的字体，分页和其他页面仍按需加载', () => {
+test('只有首页首屏提前下载标题字体和对应尺寸的海景，分页和其他页面仍按需加载', () => {
   for (const [home, current, path, type] of [
     [true, 1, '', ''], [true, undefined, '', ''], [true, 2, 'page/2/', ''],
     [false, undefined, 'archives/', ''], [false, undefined, 'about/', 'about'],
@@ -27,6 +27,12 @@ test('只有首页首屏提前下载标题必需的字体，分页和其他页�
       const fullFontCss = dom.window.document.querySelector('link[href="/css/fonts.css"]');
       assert.equal(Boolean(fullFontCss), current === 2 || path === 'archives/' || type === 'about');
       const css = readFileSync(require.resolve('../source/css/home.css'), 'utf8');
+      const scenes = [...dom.window.document.querySelectorAll('link[rel="preload"][as="image"]')];
+      assert.deepEqual(scenes.map(link => link.media), firstPage ? ['(max-width:800px)', '(width > 800px)'] : []);
+      assert.equal(Boolean(dom.window.document.querySelector('script[src="/js/ocean.js"]')), firstPage);
+      for (const link of scenes) {
+        assert.ok(css.includes(`url(${link.getAttribute('href')})`), '海景图与预加载使用同一地址');
+      }
       for (const link of links) {
         const href = link.getAttribute('href');
         assert.equal(link.getAttribute('type'), 'font/woff2');

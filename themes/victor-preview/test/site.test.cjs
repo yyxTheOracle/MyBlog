@@ -107,9 +107,32 @@ test('仅在正文有公式时加载对应的数学样式', () => {
   }
 });
 
+test('主导航底色贴合每项的实际位置和宽度，离开时恢复当前页，触摸不产生悬停残留', () => {
+  const p = page('<header class="site-header"><nav class="site-nav"><a href="/" aria-current="page">主页</a><a href="/archives/">归档</a></nav></header>', window => {
+    // JSDOM 不排版，用不同宽度模拟导航在两种字体下的实际位置。
+    window.document.querySelectorAll('a').forEach((link, i) => {
+      Object.defineProperty(link, 'offsetWidth', { value: i ? 36 : 28 });
+      Object.defineProperty(link, 'offsetLeft', { value: i * 55 });
+    });
+  });
+  const nav = p.document.querySelector('.site-nav');
+  const position = () => ['--nav-x', '--nav-width'].map(key => nav.style.getPropertyValue(key));
+  const archive = nav.lastElementChild;
+  assert.deepEqual(position(), ['0px', '28px']);
+  archive.dispatchEvent(new p.window.Event('pointerenter'));
+  assert.deepEqual(position(), ['55px', '36px']);
+  nav.dispatchEvent(new p.window.Event('pointerleave'));
+  assert.deepEqual(position(), ['0px', '28px']);
+  archive.dispatchEvent(Object.assign(new p.window.Event('pointerenter'), { pointerType: 'touch' }));
+  assert.deepEqual(position(), ['0px', '28px']);
+  archive.focus();
+  assert.deepEqual(position(), ['55px', '36px']);
+  p.close();
+});
+
 test('回顶始终保留，滚动时进度只计正文并限制在 0% 到 100%', () => {
   let articleTop = 300;
-  const p = page(renderPost(), (window) => {
+  const p = page('<header class="site-header"></header>' + renderPost(), (window) => {
     window.innerHeight = 800;
     window.document.querySelector('#article-content').getBoundingClientRect = () => ({
       top: articleTop, height: 2400, bottom: articleTop + 2400,
@@ -123,6 +146,7 @@ test('回顶始终保留，滚动时进度只计正文并限制在 0% 到 100%',
     articleTop = top;
     p.window.dispatchEvent(new p.window.Event('scroll'));
     assert.equal(button.style.getPropertyValue('--reading-progress'), expected);
+    assert.equal(p.document.querySelector('.site-header').style.getPropertyValue('--read'), String(parseFloat(expected) / 100));
   }
   p.window.scrollY = 0;
   articleTop = 300;
@@ -244,7 +268,7 @@ test('主题偏好持久化，system 跟随系统，禁止存储时仍能工作'
   blocked.close();
 });
 
-test('只有手动切换实际配色才从所选图标展开，减少动态时直接切换', () => {
+test('只有手动切换实际配色才从所选图标展开，减少动态时直接切换', async () => {
   const origins = [];
   const motion = { matches: false };
   const p = page('', (window, media) => {
@@ -257,6 +281,7 @@ test('只有手动切换实际配色才从所选图标展开，减少动态时�
     window.document.startViewTransition = update => {
       origins.push(window.document.documentElement.style.getPropertyValue('--theme-origin'));
       update();
+      return { finished: Promise.resolve() };
     };
   });
   const { document } = p;
@@ -265,6 +290,10 @@ test('只有手动切换实际配色才从所选图标展开，减少动态时�
   document.querySelector('[value="dark"]').click();
   assert.deepEqual(origins, ['115px 45px']);
   assert.equal(document.documentElement.dataset.theme, 'dark');
+  assert.ok(document.documentElement.classList.contains('switching-theme'));
+  await settle();
+  assert.equal(document.documentElement.classList.contains('switching-theme'), false, '结束后站内跳转恢复普通过渡');
+  assert.equal(document.documentElement.style.getPropertyValue('--theme-origin'), '');
   motion.matches = true;
   document.querySelector('[value="system"]').click();
   assert.equal(document.documentElement.dataset.theme, 'light');
@@ -282,7 +311,7 @@ test('标题按 1200ms 停留和 400ms 翻转轮换，离屏/后台/减少动态
   let observe;
   let hidden = false;
   const reducedMotion = { matches: false, addEventListener: (_, callback) => { reducedMotion.change = callback; } };
-  const p = page(hero, (window, media) => {
+  const p = page(hero + '<button class="ocean-motion"></button>', (window, media) => {
     window.matchMedia = (query) => query.includes('reduced-motion') ? reducedMotion : media;
     Object.defineProperty(window.document, 'hidden', { get: () => hidden });
     window.setTimeout = (callback, delay) => {
@@ -310,8 +339,16 @@ test('标题按 1200ms 停留和 400ms 翻转轮换，离屏/后台/减少动态
 
   assert.equal(timers.size, 0, '尚未进入视口时不计时');
   assert.equal(current.textContent, '生活');
+  assert.equal([...p.document.querySelectorAll('.hero-char')].map(span => span.textContent).join(''), '写代码，也记录');
   assert.ok(word.closest('[aria-hidden="true"]'));
   observe([{ isIntersecting: true }]);
+  const control = p.document.querySelector('.ocean-motion');
+  // 海景按钮在标题脚本之前更新暂停状态，计时器不能在后台继续翻字。
+  control.setAttribute('data-paused', '');
+  control.click();
+  assert.equal(timers.size, 0);
+  control.removeAttribute('data-paused');
+  control.click();
   for (const expected of ['想法', '日常', '生活']) {
     advance(1200);
     assert.ok(word.classList.contains('is-flipping'));
@@ -477,7 +514,7 @@ test('收起长代码只在开头已离屏时回到代码块，保留键盘滚�
   p.close();
 });
 
-test('图表样式不算开场段落，首屏细线按换行后的实际高度对齐标题', () => {
+test('图表样式不算开场段落，首屏目录高亮完整包住换行后的标题', () => {
   const content = '<style>figure { margin:0 }</style><h2 id="intro">前言</h2>';
   const toc = require('hexo/lib/plugins/helper/toc')(content, { list_number: false });
   const p = page('<nav class="site-nav"></nav>' + renderPost({ content }, toc), (window) => {
@@ -489,8 +526,8 @@ test('图表样式不算开场段落，首屏细线按换行后的实际高度�
   });
   const list = p.document.querySelector('.desktop-toc .toc');
   assert.equal(list.querySelector('[aria-current]')?.hash, '#intro');
-  assert.equal(list.style.getPropertyValue('--marker-top'), '6px');
-  assert.equal(list.style.getPropertyValue('--marker-height'), '40px');
+  assert.equal(list.style.getPropertyValue('--marker-top'), '0px');
+  assert.equal(list.style.getPropertyValue('--marker-height'), '52px');
   assert.ok(p.document.querySelector('.site-nav .mobile-toc-trigger'));
   p.close();
 });
