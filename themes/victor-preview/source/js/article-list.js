@@ -1,6 +1,24 @@
 (() => {
   'use strict';
 
+  // 精选卡片只跟随精细指针。把同一帧内的多次移动合并，既不拦截链接也不盖住视频控件。
+  document.querySelectorAll('.featured-post').forEach(card => {
+    const canFollow = window.matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
+    let pending;
+    card.addEventListener('pointermove', event => {
+      if (!canFollow.matches || event.pointerType === 'touch') return;
+      const scheduled = Boolean(pending);
+      pending = event;
+      if (scheduled) return;
+      requestAnimationFrame(() => {
+        // 指针可能落在标题、照片或代码演示上，始终以整张卡片为原点。
+        const { left, top } = card.getBoundingClientRect();
+        card.style.setProperty('--spot', `${pending.clientX - left}px ${pending.clientY - top}px`);
+        pending = null;
+      });
+    });
+  });
+
   // 首页和浏览页复用同一种阅读反馈，不预选文章，也不拦截原生链接。
   document.querySelectorAll('.cursor-list,.browse-list').forEach(list => {
     const rowSelector = '.cursor-row,[data-browse-row]';

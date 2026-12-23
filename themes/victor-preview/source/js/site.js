@@ -95,9 +95,14 @@
     });
   }
 
+  // 两种偏好可能显示同一种配色，此时只移动选中滑块。
+  function resolvedTheme() {
+    return themeMode === 'system' ? (systemTheme.matches ? 'dark' : 'light') : themeMode;
+  }
+
   // data-theme 保存实际配色；system 偏好继续跟随系统变化。
   function applyTheme() {
-    const theme = themeMode === 'system' ? (systemTheme.matches ? 'dark' : 'light') : themeMode;
+    const theme = resolvedTheme();
     const changed = root.dataset.theme !== theme;
     root.dataset.theme = theme;
     root.style.colorScheme = theme;
@@ -111,7 +116,15 @@
     if (!option.checked) return;
     themeMode = option.value;
     try { localStorage.setItem('victor-theme', themeMode); } catch {}
-    applyTheme();
+    // 只有主动切换才从图标中心展开新配色，首次加载和系统自动变色不播放全屏动画。
+    if (!document.startViewTransition || root.dataset.theme === resolvedTheme() ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      applyTheme();
+      return;
+    }
+    const { left, top, width, height } = option.closest('label').getBoundingClientRect();
+    root.style.setProperty('--theme-origin', `${left + width / 2}px ${top + height / 2}px`);
+    document.startViewTransition(applyTheme);
   }));
   systemTheme.addEventListener('change', () => {
     if (themeMode === 'system') applyTheme();
@@ -662,17 +675,26 @@
     copy.setAttribute('aria-live', 'polite');
     let copyFeedbackTimer;
     copy.addEventListener('click', async () => {
+      // 等待剪贴板授权时忽略重复操作，不禁用按钮，以免键盘焦点丢失。
+      if (copy.hasAttribute('aria-busy')) return;
       clearTimeout(copyFeedbackTimer);
-      copy.disabled = true;
+      copy.setAttribute('aria-busy', 'true');
+      delete copy.dataset.feedback;
+      copy.textContent = '复制中…';
       try {
         await navigator.clipboard.writeText(text);
+        copy.dataset.feedback = 'success';
         copy.textContent = '已复制';
       } catch {
+        copy.dataset.feedback = 'error';
         copy.textContent = '复制失败，请手动选择代码';
       } finally {
-        copy.disabled = false;
-        // 每次操作都有短暂反馈，再次复制时重新计时。
-        copyFeedbackTimer = setTimeout(() => { copy.textContent = '复制代码'; }, 2500);
+        copy.removeAttribute('aria-busy');
+        // 图标与读屏文案一起恢复，后一次复制会重新计时。
+        copyFeedbackTimer = setTimeout(() => {
+          delete copy.dataset.feedback;
+          copy.textContent = '复制代码';
+        }, 2500);
       }
     });
     toolbar.append(language, copy);

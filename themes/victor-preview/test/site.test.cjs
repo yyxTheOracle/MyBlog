@@ -244,6 +244,38 @@ test('主题偏好持久化，system 跟随系统，禁止存储时仍能工作'
   blocked.close();
 });
 
+test('只有手动切换实际配色才从所选图标展开，减少动态时直接切换', () => {
+  const origins = [];
+  const motion = { matches: false };
+  const p = page('', (window, media) => {
+    // 新访客默认深色，此处模拟已经选择跟随系统的读者。
+    window.localStorage.setItem('victor-theme', 'system');
+    window.matchMedia = query => query.includes('reduced-motion') ? motion : media;
+    window.document.querySelector('[title="深色"]').getBoundingClientRect = () => ({
+      left: 100, top: 30, width: 30, height: 30,
+    });
+    window.document.startViewTransition = update => {
+      origins.push(window.document.documentElement.style.getPropertyValue('--theme-origin'));
+      update();
+    };
+  });
+  const { document } = p;
+  document.querySelector('[value="light"]').click();
+  assert.deepEqual(origins, [], '从跟随系统切到相同配色，只移动滑块');
+  document.querySelector('[value="dark"]').click();
+  assert.deepEqual(origins, ['115px 45px']);
+  assert.equal(document.documentElement.dataset.theme, 'dark');
+  motion.matches = true;
+  document.querySelector('[value="system"]').click();
+  assert.equal(document.documentElement.dataset.theme, 'light');
+  motion.matches = false;
+  p.media.matches = true;
+  p.media.change();
+  assert.equal(document.documentElement.dataset.theme, 'dark');
+  assert.equal(origins.length, 1);
+  p.close();
+});
+
 test('标题按 1200ms 停留和 400ms 翻转轮换，离屏/后台/减少动态效果时停用计时器', () => {
   const timers = new Map();
   let timerId = 0;
