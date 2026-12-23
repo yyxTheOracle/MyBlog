@@ -95,9 +95,14 @@
     });
   }
 
+  // 两种偏好可能显示同一种配色，此时只移动选中滑块。
+  function resolvedTheme() {
+    return themeMode === 'system' ? (systemTheme.matches ? 'dark' : 'light') : themeMode;
+  }
+
   // data-theme 保存实际配色；system 偏好继续跟随系统变化。
   function applyTheme() {
-    const theme = themeMode === 'system' ? (systemTheme.matches ? 'dark' : 'light') : themeMode;
+    const theme = resolvedTheme();
     const changed = root.dataset.theme !== theme;
     root.dataset.theme = theme;
     root.style.colorScheme = theme;
@@ -111,7 +116,15 @@
     if (!option.checked) return;
     themeMode = option.value;
     try { localStorage.setItem('victor-theme', themeMode); } catch {}
-    applyTheme();
+    // 只有主动切换才从图标中心展开新配色，首次加载和系统自动变色不播放全屏动画。
+    if (!document.startViewTransition || root.dataset.theme === resolvedTheme() ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      applyTheme();
+      return;
+    }
+    const { left, top, width, height } = option.closest('label').getBoundingClientRect();
+    root.style.setProperty('--theme-origin', `${left + width / 2}px ${top + height / 2}px`);
+    document.startViewTransition(applyTheme);
   }));
   systemTheme.addEventListener('change', () => {
     if (themeMode === 'system') applyTheme();
@@ -328,6 +341,7 @@
   }
   const tocLinks = [...document.querySelectorAll('.toc-link')];
   const headings = article ? [...article.querySelectorAll('h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]')] : [];
+  const desktopToc = document.querySelector('.desktop-toc');
   const tocDialog = document.querySelector('#mobile-toc-dialog');
   let currentHeadingId;
 
@@ -341,6 +355,20 @@
     else if (item.bottom > bounds.bottom) container.scrollTop += item.bottom - bounds.bottom + 8;
   }
 
+  // 指示条和链接共用 sticky 目录的坐标，目录内部滚动无需再换算。缩进和换行都按实际尺寸对齐。
+  function alignTocMarker() {
+    const link = desktopToc.querySelector('.toc-link[aria-current]');
+    if (!link) {
+      desktopToc.style.removeProperty('--toc-height');
+      return;
+    }
+    const { offsetLeft, offsetTop, offsetHeight } = link;
+    revealTocLink(link, desktopToc);
+    desktopToc.style.setProperty('--toc-x', `${offsetLeft}px`);
+    desktopToc.style.setProperty('--toc-y', `${offsetTop}px`);
+    desktopToc.style.setProperty('--toc-height', `${offsetHeight}px`);
+  }
+
   // 桌面和手机目录共用当前章节，只在章节变化时更新高亮和目录位置。
   function setCurrentHeading(id) {
     if (currentHeadingId === id) return;
@@ -348,11 +376,10 @@
     tocLinks.forEach((link) => {
       let target;
       try { target = decodeURIComponent(link.hash.slice(1)); } catch { target = link.hash.slice(1); }
-      if (target === id) {
-        link.setAttribute('aria-current', 'location');
-        revealTocLink(link, link.closest('.desktop-toc'));
-      } else link.removeAttribute('aria-current');
+      if (target === id) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
     });
+    if (desktopToc) alignTocMarker();
   }
 
   if (headings.length && tocLinks.length) {
@@ -360,8 +387,9 @@
     function updateCurrentHeading() {
       // 首个标题到达判定线前仍在阅读开场，不选中任何章节。
       let current;
+      const threshold = header ? header.getBoundingClientRect().height + 72 : 120;
       for (const heading of headings) {
-        if (heading.getBoundingClientRect().top <= (header ? header.getBoundingClientRect().height + 72 : 120)) current = heading;
+        if (heading.getBoundingClientRect().top <= threshold) current = heading;
         else break;
       }
       setCurrentHeading(current?.id);
@@ -379,6 +407,11 @@
     window.addEventListener('resize', scheduleCurrentHeading);
     window.addEventListener('hashchange', scheduleCurrentHeading);
     if ('ResizeObserver' in window) new ResizeObserver(scheduleCurrentHeading).observe(article);
+    // 断点切换、目录换行后，即使读者仍在同一节也需要校正指示条。
+    if (desktopToc) {
+      if ('ResizeObserver' in window) new ResizeObserver(alignTocMarker).observe(desktopToc);
+      else window.addEventListener('resize', alignTocMarker);
+    }
     updateCurrentHeading();
   }
   tocLinks.forEach((link) => link.addEventListener('click', () => {
@@ -570,17 +603,26 @@
     copy.setAttribute('aria-live', 'polite');
     let copyFeedbackTimer;
     copy.addEventListener('click', async () => {
+      // 等待剪贴板授权时忽略重复操作，不禁用按钮，以免键盘焦点丢失。
+      if (copy.hasAttribute('aria-busy')) return;
       clearTimeout(copyFeedbackTimer);
-      copy.disabled = true;
+      copy.setAttribute('aria-busy', 'true');
+      delete copy.dataset.feedback;
+      copy.textContent = '复制中…';
       try {
         await navigator.clipboard.writeText(text);
+        copy.dataset.feedback = 'success';
         copy.textContent = '已复制';
       } catch {
+        copy.dataset.feedback = 'error';
         copy.textContent = '复制失败，请手动选择代码';
       } finally {
-        copy.disabled = false;
-        // 每次操作都有短暂反馈，再次复制时重新计时。
-        copyFeedbackTimer = setTimeout(() => { copy.textContent = '复制代码'; }, 2500);
+        copy.removeAttribute('aria-busy');
+        // 图标与读屏文案一起恢复，后一次复制会重新计时。
+        copyFeedbackTimer = setTimeout(() => {
+          delete copy.dataset.feedback;
+          copy.textContent = '复制代码';
+        }, 2500);
       }
     });
     toolbar.append(language, copy);
