@@ -104,12 +104,10 @@
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     drawScene();
   }).observe(canvas);
-  // 到达精选区时海景可能还有一小段藏在吸顶栏下，这部分不需要继续重绘。
-  const headerHeight = document.querySelector('.site-header')?.offsetHeight || 0;
-  new IntersectionObserver(entries => {
-    visible = entries.at(-1).isIntersecting;
+  canvas.addEventListener('home-visibility', event => {
+    visible = event.detail;
     syncPlayback();
-  }, { rootMargin: `-${headerHeight}px 0px 0px` }).observe(canvas);
+  });
   motion.addEventListener('change', syncPlayback);
   document.addEventListener('visibilitychange', syncPlayback);
 })();

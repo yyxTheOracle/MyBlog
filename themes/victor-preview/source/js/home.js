@@ -2,6 +2,35 @@
   'use strict';
 
   const header = document.querySelector('.site-header');
+
+  // 等海景、标题和视频注册完监听器，再按页头以下的实际可视区统一判断播放状态。
+  function observeHomeMotion() {
+    const targets = document.querySelectorAll('.ocean-scene, #hero-word, #project-demo');
+    if (!targets.length || !('IntersectionObserver' in window)) return;
+    let observer, inset;
+
+    // 页头换行时原有观察范围会失效。只有高度变化才重建，丢弃旧范围延迟到达的回调。
+    function syncViewport() {
+      const height = header?.offsetHeight || 0;
+      if (height === inset) return;
+      inset = height;
+      observer?.disconnect();
+      observer = new IntersectionObserver((entries, source) => {
+        if (source !== observer) return;
+        // 直达精选时同一批里可能有初始位置和锚点位置，只处理每个元素的最后状态。
+        for (const target of targets) {
+          const entry = entries.findLast(item => item.target === target);
+          if (entry) target.dispatchEvent(new CustomEvent('home-visibility', { detail: entry.isIntersecting }));
+        }
+      }, { rootMargin: `-${height}px 0px 0px` });
+      targets.forEach(target => observer.observe(target));
+    }
+    syncViewport();
+    if (header && 'ResizeObserver' in window) new ResizeObserver(syncViewport).observe(header);
+    else window.addEventListener('resize', syncViewport);
+  }
+  document.addEventListener('DOMContentLoaded', observeHomeMotion, { once: true });
+
   const rail = document.querySelector('.year-rail,.archive-years');
   if (!rail?.querySelector('a')) return;
   const archive = rail.closest('.archive-index');

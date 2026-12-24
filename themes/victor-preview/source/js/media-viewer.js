@@ -427,8 +427,13 @@
       : '';
     previous.hidden = !hasGallery;
     next.hidden = !hasGallery;
+    // 禁用按钮时浏览器可能立即移走焦点。仅当当前按钮到达边界时交还看图区，保留方向键操作。
+    const focused = document.activeElement;
     previous.disabled = index <= 0;
     next.disabled = index < 0 || index === images.length - 1;
+    if ((focused === previous || focused === next) && focused.disabled) {
+      viewport.focus({ preventScroll: true });
+    }
     filmstrip.hidden = !hasGallery;
     thumbButtons.forEach((btn, pos) => {
       btn.setAttribute('aria-current', String(pos === index));

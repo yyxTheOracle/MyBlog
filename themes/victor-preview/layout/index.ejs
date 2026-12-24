@@ -67,7 +67,7 @@
       <% /* 首页视频只作动态封面，整张卡片共用文章链接。正文保留高清播放器。 */ %>
       <a class="featured-post featured-main" href="<%= url_for(project.path) %>" aria-labelledby="project-title">
         <figure class="project-demo">
-          <video id="project-demo" width="1080" height="654" muted loop playsinline preload="none" data-poster="/assets/electron-tiangong/reply-demo-poster.webp" aria-hidden="true">
+          <video id="project-demo" width="1080" height="654" muted loop playsinline preload="none" poster="/assets/electron-tiangong/reply-demo-poster.webp" aria-hidden="true">
             <source src="/assets/electron-tiangong/reply-demo-preview.mp4" type="video/mp4">
           </video>
         </figure>

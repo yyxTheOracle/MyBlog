@@ -2,19 +2,8 @@
   'use strict';
 
   const video = document.querySelector('#project-demo');
-  if (!video) return;
-  if (!('IntersectionObserver' in window)) {
-    video.poster = video.dataset.poster;
-    return;
-  }
-
-  // 只提前一小段准备静态封面，接近卡片时不预取视频。
-  const posterObserver = new IntersectionObserver(entries => {
-    if (!entries.some(entry => entry.isIntersecting)) return;
-    video.poster = video.dataset.poster;
-    posterObserver.disconnect();
-  }, { rootMargin: '200px 0px' });
-  posterObserver.observe(video);
+  // 封面由 HTML 直接提供。可见性无法判断时保留静态封面。
+  if (!video || !('IntersectionObserver' in window)) return;
 
   const control = document.querySelector('#home-motion');
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -59,10 +48,8 @@
   document.addEventListener('visibilitychange', syncPlayback);
   reducedMotion.addEventListener('change', syncPlayback);
 
-  // 直达 #featured 时，初始位置和锚点滚动可能在同一批回调内，取最后一次。
-  const headerHeight = document.querySelector('.site-header')?.offsetHeight || 0;
-  new IntersectionObserver(entries => {
-    visible = entries.at(-1).isIntersecting;
+  video.addEventListener('home-visibility', event => {
+    visible = event.detail;
     syncPlayback();
-  }, { rootMargin: `-${headerHeight}px 0px 0px` }).observe(video);
+  });
 })();

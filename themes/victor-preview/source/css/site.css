@@ -78,10 +78,10 @@ html:has(.theme-picker:focus-within,.home-motion:focus-within) { scroll-padding-
 @media (prefers-reduced-motion:no-preference) {
   .theme-option-icon { transition:color .2s,transform .35s cubic-bezier(.22,1.32,.36,1); }
   .theme-option:hover input:not(:checked)+.theme-option-icon { color:var(--accent); transform:scale(1.13) rotate(-12deg); }
-  /* 站内跳转时保留页眉，新页面从下方浮起；换色时让整页从所选图标一起展开。 */
+  /* 让实际内容浮入，避免整页转场快照挡住导航和正文的下一次点击。 */
+  .page-arrival #main,.page-arrival .site-footer { animation:page-arrive .28s cubic-bezier(.2,.8,.2,1); }
+  /* 只有切换配色时才使用从图标中心展开的整页效果。 */
   ::view-transition { pointer-events:none; }
-  :root:not(.switching-theme) .site-header { view-transition-name:page-header; }
-  ::view-transition-new(root) { animation:page-arrive .28s cubic-bezier(.2,.8,.2,1); }
   .switching-theme::view-transition-old(root),.switching-theme::view-transition-new(root) { animation:none; mix-blend-mode:normal; }
   .switching-theme::view-transition-new(root) { animation:theme-reveal .56s cubic-bezier(.35,0,.2,1); }
 }

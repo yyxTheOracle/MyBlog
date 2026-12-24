@@ -345,6 +345,30 @@ test('仅编号图组保留图片描述，按钮与主图不重复生成说明',
   assert.deepEqual([...visible.querySelectorAll('figcaption')].map(caption => caption.textContent), ['图 2']);
 });
 
+test('大图点到首尾后焦点回到看图区，可用反向键继续切图', (t) => {
+  const p = page('<img src="/one.png"><img src="/two.png"><img src="/three.png">');
+  t.after(p.close);
+  const viewer = p.document.querySelector('#media-viewer');
+  const viewport = viewer.querySelector('.media-viewer-viewport');
+  const counter = viewer.querySelector('.media-viewer-counter');
+  const previous = viewer.querySelector('[data-media-step="-1"]');
+  const next = viewer.querySelector('[data-media-step="1"]');
+  p.document.querySelector('#article-content img').click();
+  // jsdom 的 click 不模拟鼠标按下时的聚焦，按键也要从实际焦点冒泡到弹窗。
+  next.focus();
+  next.click();
+  assert.equal(p.document.activeElement, next, '未到边界时不抢切图按钮的焦点');
+  for (const [button, end, key] of [[next, '03 / 03', 'ArrowLeft'], [previous, '01 / 03', 'ArrowRight']]) {
+    button.focus();
+    button.click();
+    assert.equal(counter.textContent, end);
+    assert.equal(button.disabled, true);
+    assert.equal(p.document.activeElement, viewport);
+    p.document.activeElement.dispatchEvent(new p.window.KeyboardEvent('keydown', { key, bubbles: true }));
+    assert.equal(counter.textContent, '02 / 03');
+  }
+});
+
 test('方向键在适应窗口时切图，放大后只平移，图表不串入整篇图片', () => {
   const p = page('<img src="/one.png" width="1600" height="1200"><img src="/two.png" width="1600" height="1200"><pre class="mermaid"><svg viewBox="0 0 1000 500"></svg></pre>');
   const viewer = p.document.querySelector('#media-viewer');

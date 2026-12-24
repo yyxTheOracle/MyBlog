@@ -211,6 +211,8 @@ test('精选展示校庆随笔配图并保留完整摘要，项目视频与标�
       assert.equal(video.hasAttribute(attribute), true, `保留视频 ${attribute} 属性`);
     }
     assert.equal(video.getAttribute('preload'), 'none');
+    // 即使动效脚本尚未执行或请求失败，精选卡片也应有可见的封面。
+    assert.equal(video.getAttribute('poster'), '/assets/electron-tiangong/reply-demo-poster.webp');
     assert.equal(video.querySelector('source').getAttribute('src'), '/assets/electron-tiangong/reply-demo-preview.mp4');
     assert.equal(document.querySelectorAll('script[src="/js/project-video.js"]').length, 1);
 

@@ -11,6 +11,7 @@
     const link = event.target.closest?.('a[href]');
     if (!link?.hash || link.target || link.hasAttribute('download')) return;
     if (link.origin !== location.origin || link.pathname !== location.pathname || link.search !== location.search) return;
+    if (tocLinks.length) pinHeading(link.hash);
     root.classList.add('anchor-jump');
     requestAnimationFrame(() => root.classList.remove('anchor-jump'));
   });
@@ -179,7 +180,7 @@
     if (themeMode === 'system') applyTheme();
   });
 
-  // 标题只轮换可视词语，读屏标题保持完整；离屏、后台和减少动态效果时停用计时器。
+  // 揭幕期间先接收首页共享的可见性，避免错过标题首次进入视口的通知。
   function initHeroWordFlip() {
     const word = document.querySelector('#hero-word');
     if (!word || !('IntersectionObserver' in window)) return;
@@ -189,6 +190,7 @@
     const motionControl = document.querySelector('#home-motion');
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let visible = false;
+    let revealed = false;
     let index = 0;
     let timer;
 
@@ -196,7 +198,7 @@
     function scheduleFlip() {
       clearTimeout(timer);
       word.classList.remove('is-flipping');
-      if (visible && !document.hidden && !reducedMotion.matches && motionControl?.checked !== false) {
+      if (revealed && visible && !document.hidden && !reducedMotion.matches && motionControl?.checked !== false) {
         timer = setTimeout(flip, 1200);
       }
     }
@@ -212,19 +214,25 @@
       }, 400);
     }
 
-    const observer = new IntersectionObserver(entries => {
-      visible = entries.at(-1).isIntersecting;
+    word.addEventListener('home-visibility', event => {
+      visible = event.detail;
       scheduleFlip();
     });
-    observer.observe(word);
     motionControl?.addEventListener('change', scheduleFlip);
     document.addEventListener('visibilitychange', scheduleFlip);
     reducedMotion.addEventListener('change', scheduleFlip);
+
+    // 无论揭幕自然结束还是被跳过，都从当前可见范围决定是否开始计时。
+    return () => {
+      revealed = true;
+      scheduleFlip();
+    };
   }
   // 等首页完全露出后再开始标题的首次停留，脚本加载较晚时直接进入阅读状态。
   function initHomeCover() {
+    const revealTitle = initHeroWordFlip();
     const cover = document.querySelector('#home-cover:not([hidden])');
-    if (!cover) return initHeroWordFlip();
+    if (!cover) return revealTitle?.();
     const arrival = document.querySelector('.home-shell').getAnimations?.().find(item => item.animationName === 'home-arrive');
     const listeners = new AbortController();
     const { signal } = listeners;
@@ -233,7 +241,7 @@
     function finishCover() {
       listeners.abort();
       cover.remove();
-      initHeroWordFlip();
+      revealTitle?.();
     }
     if (!arrival) return finishCover();
     arrival.addEventListener('finish', finishCover, { signal });
@@ -506,6 +514,12 @@
     // 在可见链接间移动真实焦点，保留原生 Tab、展开和回车操作，不干扰输入法选词。
     dialog.addEventListener('keydown', (event) => {
       if (event.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      // 搜索框默认先清空文字。与关闭按钮保持一致，一次 Esc 退出并保留查询。
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        dialog.close();
+        return;
+      }
       if (event.target === searchInput && event.key === 'Enter') {
         event.preventDefault();
         results.querySelector('.search-result-link')?.click();
@@ -602,6 +616,13 @@
     if (current) revealTocLink(current, tocNav || current.closest('.desktop-toc'));
   }
 
+  // 只有主动点击章节链接或首次打开深链接才锁定目标，避免平滑滚动途中逐节闪动。
+  function pinHeading(hash) {
+    const id = headingId(hash);
+    pinnedHeadingId = headings.find(heading => heading.id === id)?.id;
+    if (pinnedHeadingId) setCurrentHeading(pinnedHeadingId);
+  }
+
   if (tocNav) {
     // 只在上下还有目录项时淡出边缘，标题始终留在滚动区外。
     function updateTocEdges() {
@@ -650,13 +671,6 @@
         updateCurrentHeading();
       });
     }
-    // 锚点跳转直接选中目标，防止长距离滚动途中逐节闪动。
-    function followHash() {
-      const id = headingId(location.hash);
-      pinnedHeadingId = headings.find(heading => heading.id === id)?.id;
-      if (pinnedHeadingId) setCurrentHeading(pinnedHeadingId);
-      else updateCurrentHeading();
-    }
     // 手动滚动正文后恢复跟随，单独翻阅目录时保留原来的阅读位置。
     function releaseHeading(event) {
       if (!pinnedHeadingId || event.target.closest?.('.desktop-toc, dialog, .mobile-toc-trigger')) return;
@@ -677,16 +691,18 @@
       if (tocDialog?.open && tocNav?.offsetWidth) tocDialog.close();
       scheduleCurrentHeading();
     });
-    window.addEventListener('hashchange', followHash);
+    // 同页前进、后退恢复的是读者离开时的位置，可能早已滚过地址中的章节。
+    window.addEventListener('hashchange', () => {
+      if (pinnedHeadingId === headingId(location.hash)) return;
+      pinnedHeadingId = undefined;
+      scheduleCurrentHeading();
+    });
     if ('ResizeObserver' in window) new ResizeObserver(scheduleCurrentHeading).observe(article);
-    // 后退时地址中的旧锚点可能离上次读到的段落很远，按实际阅读位置更新目录。
-    if (restoringHistory) updateCurrentHeading();
-    else followHash();
+    if (!restoringHistory) pinHeading(location.hash);
+    updateCurrentHeading();
   }
   tocLinks.forEach((link) => link.addEventListener('click', (event) => {
     if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    pinnedHeadingId = headingId(link.hash);
-    setCurrentHeading(pinnedHeadingId);
     const mobileToc = link.closest('details.mobile-toc');
     if (mobileToc) mobileToc.open = false;
     if (tocDialog?.open && tocDialog.contains(link)) tocDialog.close();

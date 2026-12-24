@@ -8,14 +8,20 @@ const videoMarkup = readFileSync(require.resolve('../layout/index.ejs'), 'utf8')
 
 // 只模拟媒体播放和可见性边界，不读取视频文件或访问网络。
 function player({ reduced = false, observer = true, opening = false, playResult = () => Promise.resolve() } = {}) {
-  const dom = new JSDOM(`<input type="checkbox" id="home-motion" checked><div class="home-shell">${videoMarkup}</div>`, {
+  const dom = new JSDOM(`<header class="site-header"><input type="checkbox" id="home-motion" checked></header><div class="home-shell">${videoMarkup}</div>`, {
     url: 'http://localhost:4302/', runScripts: 'outside-only',
   });
   const { window } = dom;
   const video = window.document.querySelector('video');
-  const state = { paused: true, hidden: false, plays: 0 };
+  const state = { paused: true, hidden: false, plays: 0, headerHeight: 75 };
+  const header = window.document.querySelector('header');
+  Object.defineProperty(header, 'offsetHeight', { get: () => state.headerHeight });
+  let resize, topInset;
+  window.ResizeObserver = class {
+    constructor(callback) { resize = callback; }
+    observe() {}
+  };
   let observe;
-  let observePoster;
   const arrival = new window.EventTarget();
   arrival.animationName = 'home-arrive';
   window.document.querySelector('.home-shell').getAnimations = () => opening ? [arrival] : [];
@@ -37,20 +43,27 @@ function player({ reduced = false, observer = true, opening = false, playResult 
   if (observer) {
     window.IntersectionObserver = class {
       constructor(callback, options) {
-        if (options?.rootMargin === '200px 0px') observePoster = callback;
-        else observe = callback;
+        observe = entries => callback(entries, this);
+        topInset = -parseInt(options.rootMargin, 10);
       }
       observe() {}
-      disconnect() { observePoster = null; }
+      disconnect() {}
     };
   }
+  window.eval(readFileSync(require.resolve('../source/js/home.js'), 'utf8'));
   window.eval(script);
+  window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
   return {
     video, state, media, motion: window.document.querySelector('#home-motion'),
-    near(value) { observePoster?.([{ isIntersecting: value }]); },
     reveal(type) { arrival.dispatchEvent(new window.Event(type)); },
     // 同一帧可能既记录初始位置，也记录锚点跳转后的位置。
-    visible(...ratios) { observe(ratios.map(ratio => ({ isIntersecting: ratio > 0, intersectionRatio: ratio }))); },
+    visible(...ratios) { observe(ratios.map(ratio => ({ target: video, isIntersecting: ratio > 0, intersectionRatio: ratio }))); },
+    // 视频底边固定在第 99 像素，模拟页头换行后完全覆盖视频、再恢复单行。
+    resizeHeader(height) {
+      state.headerHeight = height;
+      resize?.();
+      this.visible(99 > topInset ? 0.1 : 0);
+    },
     hidden(value) {
       state.hidden = value;
       window.document.dispatchEvent(new window.Event('visibilitychange'));
@@ -70,6 +83,20 @@ test('没有 IntersectionObserver 时只显示静态封面', () => {
   assert.equal(p.video.getAttribute('poster'), '/assets/electron-tiangong/reply-demo-poster.webp');
   assert.equal(p.state.plays, 0);
   p.close();
+});
+
+test('页头从单行变双行挡住视频时暂停，切回宽屏时恢复', () => {
+  const p = player();
+  try {
+    p.resizeHeader(75);
+    assert.equal(p.video.paused, false);
+    p.resizeHeader(108);
+    assert.equal(p.video.paused, true);
+    p.resizeHeader(75);
+    assert.equal(p.video.paused, false);
+  } finally {
+    p.close();
+  }
 });
 
 test('直达精选时按同一批回调的最后位置播放，点击封面不会切换播放', async () => {
@@ -102,11 +129,8 @@ test('首页统一开关在切换视口或标签后仍然有效', async () => {
   p.close();
 });
 
-test('接近视口才加载 WebP 封面，此时不预取视频或触发播放', () => {
+test('可见性回调之前已有 WebP 封面，不预取视频或触发播放', () => {
   const p = player();
-  p.near(false);
-  assert.equal(p.video.hasAttribute('poster'), false);
-  p.near(true);
   assert.equal(p.video.getAttribute('poster'), '/assets/electron-tiangong/reply-demo-poster.webp');
   assert.equal(p.video.preload, 'none');
   assert.equal(p.state.plays, 0);
@@ -188,7 +212,6 @@ test('系统减少动态效果时保持静态封面，偏好变化立即生效',
 
 test('自动播放被拒后不显示播放器也不重复尝试播放', async () => {
   const p = player({ playResult: () => Promise.reject(new Error('NotAllowedError')) });
-  p.near(true);
   p.visible(1);
   await settle();
   assert.equal(p.video.paused, true);

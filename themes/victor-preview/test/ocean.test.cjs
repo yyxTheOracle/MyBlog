@@ -16,7 +16,7 @@ test('海景离屏、切到后台或减少动态效果时停帧，恢复只留�
   window.ResizeObserver = class { observe() {} };
   let intersect, hidden = false;
   window.IntersectionObserver = class {
-    constructor(callback) { intersect = visible => callback([{ isIntersecting: visible }]); }
+    constructor(callback) { intersect = visible => callback([{ target: document.querySelector('canvas'), isIntersecting: visible }], this); }
     observe() {}
   };
   Object.defineProperty(document, 'hidden', { get: () => hidden });
@@ -29,6 +29,8 @@ test('海景离屏、切到后台或减少动态效果时停帧，恢复只留�
   window.performance.now = () => 0;
   try {
     window.eval(readFileSync(require.resolve('../source/js/ocean.js'), 'utf8'));
+    window.eval(readFileSync(require.resolve('../source/js/home.js'), 'utf8'));
+    document.dispatchEvent(new window.Event('DOMContentLoaded'));
     assert.equal(frames.size, 0);
     intersect(true);
     assert.equal(frames.size, 1);

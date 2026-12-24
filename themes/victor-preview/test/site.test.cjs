@@ -283,6 +283,25 @@ test('没有回顶入口时不注册相关滚动监听或尺寸观察', () => {
   }
 });
 
+test('站内打开新页面才淡入，不让整页快照拦住下一次点击或干扰历史位置', () => {
+  const bootstrap = layout.match(/<script>([^<]*victor-theme[^<]*)<\/script>/)[1];
+  const referrer = 'https://blog.test/categories/';
+  for (const [from, type, hash, animate] of [
+    [referrer, 'navigate', '', true], [referrer, 'navigate', '#FAQ', false],
+    [referrer, 'reload', '', false], [referrer, 'back_forward', '', false],
+    ['https://other.test/', 'navigate', '', false],
+  ]) {
+    const { window } = new JSDOM('', {
+      url: 'https://blog.test/post/demo/' + hash, referrer: from, runScripts: 'outside-only',
+    });
+    window.performance.getEntriesByType = () => [{ type }];
+    window.eval(bootstrap);
+    assert.equal(window.document.documentElement.classList.contains('page-arrival'), animate);
+    window.close();
+  }
+  assert.doesNotMatch(layout, /@view-transition\s*\{\s*navigation:\s*auto/);
+});
+
 test('首次访问默认深色，首屏脚本和页面初始化都尊重已有偏好', () => {
   // 在主样式表之前执行真实的主题脚本，再检查主脚本是否改变了首屏配色。
   const head = layout.split('<link rel="stylesheet"')[0];
@@ -372,13 +391,39 @@ test('只有手动切换实际配色才从所选图标展开，减少动态时�
   p.close();
 });
 
-test('标题按 1200ms 停留和 400ms 翻转轮换，离屏/后台/减少动态效果时停用计时器', () => {
+test('标题在揭幕期间已可见时，揭幕结束后才开始第一次停留', () => {
+  const delays = [];
+  let arrival;
+  const p = page('<div id="home-cover"></div><div class="home-shell">' + hero + '</div>', window => {
+    arrival = new window.EventTarget();
+    arrival.animationName = 'home-arrive';
+    Object.defineProperty(window.document, 'hidden', { value: false });
+    window.document.querySelector('.home-shell').getAnimations = () => [arrival];
+    window.IntersectionObserver = class { observe() {} };
+    window.setTimeout = (_, delay) => delays.push(delay);
+  });
+  try {
+    // 首次相交可能早于揭幕结束，之后位置不变，浏览器不会再通知一次。
+    const word = p.document.querySelector('#hero-word');
+    word.dispatchEvent(new p.window.CustomEvent('home-visibility', { detail: true }));
+    assert.deepEqual(delays, []);
+    arrival.dispatchEvent(new p.window.Event('finish'));
+    assert.deepEqual(delays, [1200]);
+  } finally {
+    p.close();
+  }
+});
+
+test('标题按 1200ms 停留和 400ms 翻转轮换，被页头遮住、离屏、后台或减少动态效果时停止', () => {
   const timers = new Map();
   let timerId = 0;
-  let observe;
+  let wordBottom;
+  let headerHeight = 75;
+  let resize;
   let hidden = false;
   const reducedMotion = { matches: false, addEventListener: (_, callback) => { reducedMotion.change = callback; } };
-  const p = page(hero + '<input type="checkbox" id="home-motion" checked>', (window, media) => {
+  const header = '<header class="site-header"><input type="checkbox" id="home-motion" checked></header>';
+  const p = page(header + hero, (window, media) => {
     window.matchMedia = (query) => query.includes('reduced-motion') ? reducedMotion : media;
     Object.defineProperty(window.document, 'hidden', { get: () => hidden });
     window.setTimeout = (callback, delay) => {
@@ -386,11 +431,24 @@ test('标题按 1200ms 停留和 400ms 翻转轮换，离屏/后台/减少动态
       return timerId;
     };
     window.clearTimeout = (id) => timers.delete(id);
-    window.IntersectionObserver = class {
-      constructor(callback) { observe = callback; }
+    Object.defineProperty(window.document.querySelector('header'), 'offsetHeight', { get: () => headerHeight });
+    window.ResizeObserver = class {
+      constructor(callback) { resize = callback; }
       observe() {}
     };
+    window.IntersectionObserver = class {
+      constructor(callback, options) {
+        const inset = -parseInt(options?.rootMargin || '0', 10);
+        // 用实际传给浏览器的页头偏移计算交集，复现标题仍在窗口内但已被遮住的情况。
+        this.observe = target => {
+          wordBottom = bottom => callback([{ target, isIntersecting: bottom > inset }], this);
+        };
+      }
+      disconnect() {}
+    };
+    window.eval(readFileSync(require.resolve('../source/js/home.js'), 'utf8'));
   });
+  p.document.dispatchEvent(new p.window.Event('DOMContentLoaded'));
   const word = p.document.querySelector('#hero-word');
   const current = word.querySelector('.hero-word-current');
   const stableTitle = p.document.querySelector('#home-title .sr-only');
@@ -408,7 +466,18 @@ test('标题按 1200ms 停留和 400ms 翻转轮换，离屏/后台/减少动态
   assert.equal(current.textContent, '生活');
   assert.equal([...p.document.querySelectorAll('.hero-char')].map(span => span.textContent).join(''), '写代码，也记录');
   assert.ok(word.closest('[aria-hidden="true"]'));
-  observe([{ isIntersecting: true }]);
+  wordBottom(99);
+  advance(1200);
+  wordBottom(47);
+  assert.equal(timers.size, 0, '被页头完全遮住时取消翻转中途的计时器');
+  assert.equal(word.classList.contains('is-flipping'), false);
+  wordBottom(99);
+  assert.equal(timers.size, 1);
+  headerHeight = 108;
+  resize();
+  wordBottom(99);
+  assert.equal(timers.size, 0, '页头变为两行后应立即使用新的可见范围');
+  wordBottom(180);
   const control = p.document.querySelector('#home-motion');
   // 关掉首页自动动效后，标题不再轮换。
   control.click();
@@ -423,9 +492,9 @@ test('标题按 1200ms 停留和 400ms 翻转轮换，离屏/后台/减少动态
     assert.equal(word.classList.contains('is-flipping'), false);
     assert.equal(stableTitle.textContent, '写代码，也记录生活。');
   }
-  observe([{ isIntersecting: false }]);
+  wordBottom(-1);
   assert.equal(timers.size, 0);
-  observe([{ isIntersecting: true }]);
+  wordBottom(180);
   hidden = true;
   p.document.dispatchEvent(new p.window.Event('visibilitychange'));
   assert.equal(timers.size, 0);
@@ -440,7 +509,7 @@ test('标题按 1200ms 停留和 400ms 翻转轮换，离屏/后台/减少动态
   reducedMotion.matches = false;
   reducedMotion.change();
   assert.equal([...timers.values()][0].delay, 1200);
-  observe([{ isIntersecting: false }]);
+  wordBottom(-1);
   p.document.dispatchEvent(new p.window.Event('visibilitychange'));
   assert.equal(timers.size, 0, '页面回到前台但标题仍离屏时不恢复动画');
   p.close();
@@ -471,6 +540,29 @@ test('从大图或目录打开搜索只保留一个弹窗，选择本篇章节�
     assert.equal(p.document.activeElement, p.document.getElementById('问答'));
     p.close();
   }
+});
+
+test('有搜索词时按一次 Esc 就关闭并还原焦点，中文选词时留给输入法', () => {
+  const p = page(search);
+  const trigger = p.document.querySelector('[data-open-search]');
+  const dialog = p.document.querySelector('#search-dialog');
+  const input = p.document.querySelector('#site-search');
+  trigger.click();
+  input.value = '点评';
+  const composing = new p.window.KeyboardEvent('keydown', {
+    key: 'Escape', isComposing: true, bubbles: true, cancelable: true,
+  });
+  input.dispatchEvent(composing);
+  assert.equal(composing.defaultPrevented, false);
+  assert.equal(dialog.open, true);
+
+  const escape = new p.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  input.dispatchEvent(escape);
+  assert.equal(dialog.open, false);
+  assert.ok(escape.defaultPrevented, '避免浏览器先清空搜索框');
+  assert.equal(p.document.activeElement, trigger);
+  assert.equal(input.value, '点评');
+  p.close();
 });
 
 test('搜索取消时恢复原控件且不滚动，修饰键打开链接时保留搜索窗口', () => {
@@ -836,8 +928,8 @@ function tocPage(positions, height) {
 test('点击目录直接高亮目标，经过中间章节保持选中，滚轮接管后恢复跟随', () => {
   const p = tocPage([100, 600, 1200], 2300);
   const links = p.document.querySelectorAll('.desktop-toc .toc-link');
-  // 逐帧模拟原生锚点滚动，避免 jsdom 自行修改 hash。
-  links[2].addEventListener('click', event => event.preventDefault());
+  // 让点击先经过文档级锚点处理，再阻止 jsdom 自行修改 hash。
+  p.window.addEventListener('click', event => event.preventDefault());
   links[2].click();
   assert.equal(links[2].getAttribute('aria-current'), 'location');
   p.window.scrollY = 520;
@@ -848,6 +940,43 @@ test('点击目录直接高亮目标，经过中间章节保持选中，滚轮�
   p.window.dispatchEvent(new p.window.Event('scroll'));
   assert.equal(links[1].getAttribute('aria-current'), 'location');
   assert.equal(links[2].hasAttribute('aria-current'), false);
+  p.close();
+});
+
+test('同页后退和前进以浏览器恢复的阅读位置为准，不锁定地址里的旧章节', () => {
+  const p = tocPage([100, 600, 1200, 1800], 3100);
+  const { window, document } = p;
+  const links = document.querySelectorAll('.desktop-toc .toc-link');
+  // 由测试控制地址与滚动位置，保留站点实际的点击处理。
+  window.addEventListener('click', event => event.preventDefault());
+  window.scrollTo = () => assert.fail('同页历史导航不应改写浏览器的滚动位置');
+
+  // 模拟先更新地址、再恢复正文、最后派发 hashchange 的原生导航顺序。
+  function navigate(hash, y) {
+    window.history.replaceState(null, '', hash);
+    window.dispatchEvent(new window.PopStateEvent('popstate'));
+    window.scrollY = y;
+    window.dispatchEvent(new window.Event('scroll'));
+    window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+  }
+
+  links[0].click();
+  navigate('#s0', 0);
+  document.body.dispatchEvent(new window.WheelEvent('wheel', { bubbles: true }));
+  window.scrollY = 520;
+  window.dispatchEvent(new window.Event('scroll'));
+  assert.equal(links[1].getAttribute('aria-current'), 'location');
+  links[2].click();
+  navigate('#s2', 520);
+  assert.equal(links[2].getAttribute('aria-current'), 'location', '主动跳转中经过其他章节时保持目标高亮');
+  window.scrollY = 1120;
+  window.dispatchEvent(new window.Event('scroll'));
+
+  for (const [hash, y, expected] of [['#s0', 520, '#s1'], ['#s2', 1720, '#s3']]) {
+    navigate(hash, y);
+    const selected = document.querySelectorAll('.toc-link[aria-current="location"]');
+    assert.deepEqual([...selected].map(link => link.hash), [expected, expected], '桌面和手机目录都应跟随正文');
+  }
   p.close();
 });
 
