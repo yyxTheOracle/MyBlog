@@ -70,6 +70,65 @@ test('年份、月份和日期归档仅显示指定日期范围，仍不受页�
   }
 });
 
+test('归档年份栏避开固定页眉，随正文滚动并区分页底共用落点的年份', () => {
+  const css = readFileSync(require.resolve('../source/css/browse.css'), 'utf8');
+  assert.match(css, /\.archive-years\s*\{[^}]*top:calc\(var\(--header-height\) \+ \d+px\)/);
+  const archive = render('archive', { path: 'archives/index.html' });
+  const { window } = new JSDOM('<header class="site-header"></header>' + archive.window.document.body.innerHTML,
+    { runScripts: 'outside-only', url: 'https://blog.test/archives/' });
+  archive.window.close();
+  const { document } = window;
+  try {
+    const rail = document.querySelector('.archive-years');
+    const links = [...rail.querySelectorAll('a')];
+    let frame;
+    window.requestAnimationFrame = callback => { frame = callback; return 1; };
+    window.matchMedia = () => ({ matches: true });
+    window.ResizeObserver = class { observe() {} };
+    window.innerHeight = 500;
+    Object.defineProperty(document.documentElement, 'scrollHeight', { value: 1400 });
+    Object.defineProperty(document.querySelector('.site-header'), 'offsetHeight', { value: 75 });
+    // 模拟只能放下两行的年份栏，左栏高度不应被算进正文顶部的遮挡区域。
+    Object.defineProperties(rail, { offsetHeight: { value: 90 }, clientHeight: { value: 90 }, scrollHeight: { value: 180 } });
+    const positions = [200, 600, 1000, 1200];
+    links.forEach((link, i) => {
+      Object.defineProperties(link, { offsetTop: { value: i * 45 }, offsetHeight: { value: 45 } });
+      document.querySelector(link.hash).getBoundingClientRect = () => ({ top: positions[i] - window.scrollY });
+    });
+    assert.ok(document.querySelector('script[defer][src="/js/home.js"]'));
+    window.eval(readFileSync(require.resolve('../source/js/home.js'), 'utf8'));
+    // 每次事件后的高亮必须唯一，并且只移动年份栏。
+    function currentYear(event) {
+      window.dispatchEvent(new window.Event(event));
+      frame();
+      return [...rail.querySelectorAll('[aria-current="location"]')].map(link => link.hash);
+    }
+    assert.deepEqual(currentYear('resize'), ['#archive-year-2026']);
+    window.scrollY = 400;
+    assert.deepEqual(currentYear('scroll'), ['#archive-year-2026']);
+    window.scrollY = 470;
+    assert.deepEqual(currentYear('scroll'), ['#archive-year-2025']);
+    window.scrollY = 900;
+    assert.deepEqual(currentYear('scroll'), ['#archive-year-2019']);
+    assert.equal(rail.scrollTop, 90);
+    rail.scrollTop = 0;
+    links[0].focus();
+    assert.deepEqual(currentYear('resize'), ['#archive-year-2019']);
+    assert.equal(rail.scrollTop, 0, '键盘正在选择别的年份，不应抢走焦点');
+    links[0].blur();
+    assert.deepEqual(currentYear('resize'), ['#archive-year-2019']);
+    assert.equal(rail.scrollTop, 90, '窗口缩小后重新显示当前年份');
+    window.location.hash = '#archive-year-2024';
+    assert.deepEqual(currentYear('hashchange'), ['#archive-year-2024']);
+    assert.equal(window.scrollY, 900);
+    window.scrollY = 0;
+    assert.deepEqual(currentYear('scroll'), ['#archive-year-2026']);
+    assert.equal(rail.scrollTop, 0);
+  } finally {
+    window.close();
+  }
+});
+
 test('分类轻卡片仅保留四类六标签及各自篇数，不展示文章和概览说明', () => {
   const dom = render('page', { type: 'categories', path: 'categories/index.html' });
   const document = dom.window.document;

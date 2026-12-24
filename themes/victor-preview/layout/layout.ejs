@@ -60,6 +60,10 @@
     <link rel="stylesheet" href="/css/fonts.css">
     <link rel="stylesheet" href="/css/about.css">
   <% } %>
+  <% if (page.type === 'not-found') { %>
+    <meta name="robots" content="noindex">
+    <link rel="stylesheet" href="/css/not-found.css">
+  <% } %>
   <% /* 仅浏览入口需要宋体目录与反馈脚本，文章阅读页继续使用原有样式。 */ %>
   <% if (is_home() || archivePage || is_category() || is_tag() || page.type === 'categories') { %>
     <% if (!isLanding) { %>
@@ -100,6 +104,17 @@
           <span class="sr-only">跟随系统</span>
         </label>
       </fieldset>
+      <% if (isLanding) { %>
+        <label class="home-motion" title="首页动效（海景、标题与视频）">
+          <input class="sr-only" type="checkbox" role="switch" id="home-motion" aria-label="首页动效" checked>
+          <span class="theme-option-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M2 7q2.5-3 5 0t5 0 5 0 5 0M2 12q2.5-3 5 0t5 0 5 0 5 0M2 17q2.5-3 5 0t5 0 5 0 5 0"/>
+              <path class="motion-off" d="M3 3l18 18"/>
+            </svg>
+          </span>
+        </label>
+      <% } %>
     </div>
   </header>
   <% if (page.path.startsWith('photos/')) { %>
@@ -110,9 +125,34 @@
     <script src="https://unpkg.com/photoswipe@4.1.3/dist/photoswipe-ui-default.min.js"></script>
   <% } %>
   <main id="main"><%- body %></main>
-  <footer class="site-footer">
-    <div><a class="footer-name" href="/">Victor 的自留地.</a><p>Code Clarity &gt; Code Brevity</p></div>
-    <div class="footer-links"><a href="https://github.com/yyxTheOracle" rel="noopener noreferrer" target="_blank">GitHub ↗</a><a href="https://www.xiaohongshu.com/user/profile/5bffbf6a51783a6fd2c762bb" rel="noopener noreferrer" target="_blank">小红书 ↗</a><a href="https://www.instagram.com/victorye0106/" rel="noopener noreferrer" target="_blank">Instagram ↗</a><a href="/atom.xml">RSS 订阅 ↗</a><a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="license">CC BY-NC-SA 4.0</a><span>© <%= date(new Date(), 'YYYY') %> Victor Ye · Hexo / Vercel</span></div>
+  <footer class="site-footer" id="footer">
+    <svg class="footer-waves" viewBox="0 0 1440 108" preserveAspectRatio="none" aria-hidden="true">
+      <path fill="currentColor" opacity=".055" d="M0 63C340 124 626 43 970 76S1314 86 1440 56V108H0Z"/>
+      <path fill="currentColor" opacity=".065" d="M0 91C285 115 662 65 949 82S1320 100 1440 69V108H0Z"/>
+      <path fill="none" stroke="currentColor" opacity=".12" d="M0 91C285 115 662 65 949 82S1320 100 1440 69"/>
+    </svg>
+    <div class="footer-inner">
+      <div>
+        <a class="footer-name" href="/">Victor 的自留地<span class="brand-dot">.</span></a>
+        <p>Code Clarity &gt; Code Brevity</p>
+      </div>
+      <div class="footer-credits">
+        <span>© <%= date(new Date(), 'YYYY') %> Victor Ye</span>
+        <a class="footer-icp" href="https://beian.miit.gov.cn/" rel="noopener noreferrer" target="_blank">沪ICP备2026072427号-1</a>
+        <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" rel="license">CC BY-NC-SA 4.0</a>
+      </div>
+      <div class="footer-links">
+        <nav aria-label="社交与订阅">
+          <%- partial('_partial/social-links', { iconsOnly: true }) %>
+          <a href="/atom.xml" title="RSS 订阅" aria-label="RSS 订阅">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <circle cx="5" cy="19" r="1.5" fill="currentColor" stroke="none"/><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/>
+            </svg>
+          </a>
+        </nav>
+        <span>Hexo / Vercel</span>
+      </div>
+    </div>
   </footer>
   <dialog id="search-dialog" aria-labelledby="search-title">
     <div class="search-heading"><h2 id="search-title">在文章里找一找</h2><button type="button" class="plain-button" data-close-search aria-label="关闭搜索">关闭 <kbd>Esc</kbd></button></div>

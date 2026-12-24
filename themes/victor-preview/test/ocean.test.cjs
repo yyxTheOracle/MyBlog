@@ -4,10 +4,10 @@ const { test } = require('node:test');
 const { JSDOM } = require('jsdom');
 
 test('海景离屏、切到后台或减少动态效果时停帧，恢复只留一个循环并尊重手动暂停', () => {
-  const { window } = new JSDOM('<canvas class="ocean-scene"></canvas><button class="ocean-motion" hidden></button>',
-    { runScripts: 'outside-only' });
+  const { window } = new JSDOM('<canvas class="ocean-scene"></canvas><input type="checkbox" id="home-motion" checked>',
+    { runScripts: 'outside-only', url: 'https://blog.test/' });
   const { document } = window;
-  const control = document.querySelector('button');
+  const control = document.querySelector('#home-motion');
   const motion = new window.EventTarget();
   motion.matches = true;
   window.matchMedia = () => motion;
@@ -48,15 +48,17 @@ test('海景离屏、切到后台或减少动态效果时停帧，恢复只留�
     for (const allowed of [false, true, true]) {
       motion.matches = allowed;
       motion.dispatchEvent(new window.Event('change'));
-      assert.equal(control.hidden, !motion.matches);
+      assert.equal(document.querySelector('canvas').classList.contains('is-running'), motion.matches);
       assert.equal(frames.size, motion.matches ? 1 : 0);
     }
     control.click();
+    assert.equal(window.localStorage.getItem('victor-home-motion'), 'off');
     assert.equal(frames.size, 0);
     intersect(false);
     intersect(true);
     assert.equal(frames.size, 0, '重新进入视口不能覆盖手动暂停');
     control.click();
+    assert.equal(window.localStorage.getItem('victor-home-motion'), 'on');
     assert.equal(frames.size, 1);
   } finally {
     window.close();

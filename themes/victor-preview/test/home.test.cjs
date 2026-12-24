@@ -142,7 +142,7 @@ test('精选摘要去掉小标题，保留正文里的“背景”和行内技�
   dom.window.close();
 });
 
-test('精选展示校庆随笔配图并保留完整摘要，项目视频独立于文章链接', () => {
+test('精选展示校庆随笔配图并保留完整摘要，项目视频与标题共用一条文章链接', () => {
   const workerSummary = '最近有个业务需求，需要去小红书开放平台对接一些报表数据接口，通过定时任务，在每天特定的时间点拉取效果数据并落库。';
   const essaySummary = '十年前的 2016 年 10 月 16 日，是进才的 20 周年校庆。那个时候我 16 岁，高二刚开学。在中央大楼前的草坪上，我拍下了这张照片。';
   const essayImage = 'https://s3.bmp.ovh/2026/11/08/ndhMW23N.jpg';
@@ -158,7 +158,10 @@ test('精选展示校庆随笔配图并保留完整摘要，项目视频独立�
   ].map(post => ({ ...post, path: `/post/${post.url_slug}/`, content: '', tags: { toArray: () => [] } }));
   const html = ejs.render(readFileSync(require.resolve('../layout/index.ejs'), 'utf8'), {
     page: { current: 1 }, site: { posts: { sort: () => ({ toArray: () => posts }) } },
-    partial: () => '', url_for: value => value, date: () => '2026.01.11',
+    // 首页与页脚共用社交入口，这里核对首页仍显示图标和名称。
+    partial: (name, data) => name === '_partial/social-links'
+      ? ejs.render(readFileSync(require.resolve('../layout/_partial/social-links.ejs'), 'utf8'), data) : '',
+    url_for: value => value, date: () => '2026.01.11',
     min2read: () => 8, wordcount: () => '2.3k', strip_html: stripHTML,
   });
   const dom = new JSDOM(html);
@@ -197,17 +200,18 @@ test('精选展示校庆随笔配图并保留完整摘要，项目视频独立�
     assert.equal(featured.querySelectorAll('img.featured-essay-photo').length, 1);
     for (const link of [links[0], links[2]]) assert.equal(link.querySelector('.featured-essay-photo'), null);
 
-    // 移除外置按钮后，未执行增强脚本时仍可通过视频原生控件播放。
+    // 动态封面不能嵌套可交互元素，播放失败时点静态图也能进入文章。
     const video = featured.querySelector('#project-demo');
-    const button = featured.querySelector('#project-demo-toggle');
     assert.ok(video);
-    assert.equal(button, null);
-    assert.equal(video.closest('a'), null);
-    for (const attribute of ['controls', 'muted', 'loop', 'playsinline']) {
+    assert.equal(video.closest('a'), links[0]);
+    assert.equal(links[0].getAttribute('aria-labelledby'), links[0].querySelector('h3').id);
+    assert.equal(links[0].querySelector('button, a, [controls]'), null);
+    assert.equal(document.querySelector('.ocean-motion, #project-demo-toggle'), null);
+    for (const attribute of ['muted', 'loop', 'playsinline']) {
       assert.equal(video.hasAttribute(attribute), true, `保留视频 ${attribute} 属性`);
     }
     assert.equal(video.getAttribute('preload'), 'none');
-    assert.equal(video.querySelector('source').getAttribute('src'), '/assets/electron-tiangong/reply-demo.mp4');
+    assert.equal(video.querySelector('source').getAttribute('src'), '/assets/electron-tiangong/reply-demo-preview.mp4');
     assert.equal(document.querySelectorAll('script[src="/js/project-video.js"]').length, 1);
 
     const socialLinks = [...document.querySelectorAll('.social-inline-group a.social-link')];

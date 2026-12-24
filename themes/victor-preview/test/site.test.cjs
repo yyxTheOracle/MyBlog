@@ -82,13 +82,59 @@ test('回顶入口独立于文章目录，保留可见文字，首页不输出�
   });
   const dom = new JSDOM(ejs.render(layout, {
     body, page: { path: '' }, config: { title: '博客', description: '博客介绍' },
-    home_styles: require('../scripts/home-styles'),
+    home_styles: require('../scripts/home-styles'), partial: () => '',
     is_home: () => true, is_post: () => false, is_archive: () => false,
     is_category: () => false, is_tag: () => false, open_graph: () => '', date: () => '2026',
   }));
   assert.equal(dom.window.document.querySelector('.back-top'), null);
   assert.equal(dom.window.document.querySelectorAll('link[rel="stylesheet"]').length, 0);
   assert.match(dom.window.document.head.textContent, /@keyframes cover-lift/);
+  dom.window.close();
+});
+
+test('公共页脚只展示一次网站备案号，链接到工信部并保留社交入口和订阅', () => {
+  const html = ejs.render(layout, {
+    body: '', page: { path: 'about/' }, config: { title: '博客', description: '' },
+    is_home: () => false, is_post: () => false, is_archive: () => false,
+    is_category: () => false, is_tag: () => false, open_graph: () => '', date: () => '2026',
+    // 直接渲染被引用的局部模板，避免测试中的链接副本与实际页脚脱节。
+    partial: (name, data) => ejs.render(readFileSync(require.resolve(`../layout/${name}.ejs`), 'utf8'), data),
+  });
+  const footer = JSDOM.fragment(html).querySelector('footer.site-footer');
+  const links = footer.querySelectorAll('a[href="https://beian.miit.gov.cn/"]');
+  assert.equal(links.length, 1);
+  assert.equal(links[0].textContent, '沪ICP备2026072427号-1');
+  assert.equal(links[0].target, '_blank');
+  assert.ok(links[0].relList.contains('noopener'));
+  const icons = [...footer.querySelectorAll('nav a')];
+  assert.deepEqual(icons.map(link => link.title), ['GitHub', '小红书', 'Instagram', 'RSS 订阅']);
+  assert.ok(icons.every(link => link.getAttribute('aria-label') && link.querySelector('svg')));
+  assert.equal(icons.at(-1).getAttribute('href'), '/atom.xml');
+});
+
+test('404 使用博客布局和站内入口，保留根目录错误页地址并排除站点地图收录', () => {
+  const source = readFileSync(require.resolve('../../../source/not-found/index.html'), 'utf8');
+  const data = require('hexo-front-matter').parse(source);
+  assert.equal(data.permalink, '404.html');
+  assert.equal(data.sitemap, false);
+  assert.equal(data.baidusitemap, false);
+  const page = { ...data, path: data.permalink, content: data._content };
+  const body = ejs.render(readFileSync(require.resolve('../layout/page.ejs'), 'utf8'), { page });
+  const html = ejs.render(layout, {
+    body, page, config: { title: '测试站点', description: '' }, partial: () => '',
+    is_home: () => false, is_post: () => false, is_archive: () => false,
+    is_category: () => false, is_tag: () => false, open_graph: () => '', date: () => '2026',
+  });
+  const dom = new JSDOM(html);
+  const doc = dom.window.document;
+  assert.equal(doc.title, '404 · 页面未找到 | 测试站点');
+  assert.equal(doc.querySelector('meta[name="robots"]').content, 'noindex');
+  assert.ok(doc.querySelector('header .site-nav'));
+  assert.ok(doc.querySelector('footer .footer-icp'));
+  assert.equal(doc.querySelectorAll('main h1').length, 1);
+  assert.deepEqual([...doc.querySelectorAll('main a')].map(a => a.getAttribute('href')), ['/', '/archives/']);
+  assert.ok(doc.querySelector('main button[data-open-search]'));
+  assert.doesNotMatch(html, /三水|findn\.cn|CatchTheCat/);
   dom.window.close();
 });
 
@@ -99,7 +145,7 @@ test('仅在正文有公式时加载对应的数学样式', () => {
     ['<mjx-container jax="SVG"></mjx-container>', ['hexo-math']],
   ]) {
     const html = ejs.render(layout, {
-      body, page: { path: 'test/' }, config: { title: '博客', description: '' },
+      body, page: { path: 'test/' }, config: { title: '博客', description: '' }, partial: () => '',
       is_home: () => false, is_post: () => false, is_archive: () => false,
       is_category: () => false, is_tag: () => false, open_graph: () => '', date: () => '2026',
     });
@@ -130,7 +176,28 @@ test('主导航底色贴合每项的实际位置和宽度，离开时恢复当�
   p.close();
 });
 
-test('回顶始终保留，滚动时进度只计正文并限制在 0% 到 100%', () => {
+test('回顶与目录无关，离开页首后向下阅读时让出正文，反向滚动时恢复', () => {
+  const toc = '<ol class="toc"><li><a class="toc-link" href="#section">章节</a></li></ol>';
+  for (const contents of ['', toc]) {
+    const p = page(renderPost({}, contents));
+    const button = p.document.querySelector('.back-top');
+    assert.equal(button.classList.contains('is-visible'), false);
+    // 较小的连续滚动也能切换方向，偶尔一两像素的反弹不切换。
+    for (const [y, down] of [[180, true], [178, true], [175, true], [170, false], [172, false], [181, true]]) {
+      p.window.scrollY = y;
+      p.window.dispatchEvent(new p.window.Event('scroll'));
+      assert.equal(button.classList.contains('is-visible'), true);
+      assert.equal(button.classList.contains('is-scrolling-down'), down);
+    }
+    assert.match(button.getAttribute('aria-label'), /^回到顶部（已阅读 \d+%）$/);
+    p.window.scrollY = 0;
+    p.window.dispatchEvent(new p.window.Event('scroll'));
+    assert.equal(button.classList.contains('is-visible'), false);
+    p.close();
+  }
+});
+
+test('回顶进度只计正文并限制在 0% 到 100%', () => {
   let articleTop = 300;
   const p = page('<header class="site-header"></header>' + renderPost(), (window) => {
     window.innerHeight = 800;
@@ -311,7 +378,7 @@ test('标题按 1200ms 停留和 400ms 翻转轮换，离屏/后台/减少动态
   let observe;
   let hidden = false;
   const reducedMotion = { matches: false, addEventListener: (_, callback) => { reducedMotion.change = callback; } };
-  const p = page(hero + '<button class="ocean-motion"></button>', (window, media) => {
+  const p = page(hero + '<input type="checkbox" id="home-motion" checked>', (window, media) => {
     window.matchMedia = (query) => query.includes('reduced-motion') ? reducedMotion : media;
     Object.defineProperty(window.document, 'hidden', { get: () => hidden });
     window.setTimeout = (callback, delay) => {
@@ -342,12 +409,10 @@ test('标题按 1200ms 停留和 400ms 翻转轮换，离屏/后台/减少动态
   assert.equal([...p.document.querySelectorAll('.hero-char')].map(span => span.textContent).join(''), '写代码，也记录');
   assert.ok(word.closest('[aria-hidden="true"]'));
   observe([{ isIntersecting: true }]);
-  const control = p.document.querySelector('.ocean-motion');
-  // 海景按钮在标题脚本之前更新暂停状态，计时器不能在后台继续翻字。
-  control.setAttribute('data-paused', '');
+  const control = p.document.querySelector('#home-motion');
+  // 关掉首页自动动效后，标题不再轮换。
   control.click();
   assert.equal(timers.size, 0);
-  control.removeAttribute('data-paused');
   control.click();
   for (const expected of ['想法', '日常', '生活']) {
     advance(1200);
@@ -381,6 +446,51 @@ test('标题按 1200ms 停留和 400ms 翻转轮换，离屏/后台/减少动态
   p.close();
 });
 
+test('从大图或目录打开搜索只保留一个弹窗，选择本篇章节后焦点留在标题', async () => {
+  for (const id of ['media-viewer', 'mobile-toc-dialog']) {
+    const p = page(search + '<article id="article-content"><h2 id="问答">问答</h2></article>' +
+      `<dialog id="${id}" open><button>关闭</button></dialog>`, window => {
+      window.requestAnimationFrame = () => {};
+      window.fetch = async () => ({ ok: true, json: async () => [
+        { title: '并发', heading: '问答', text: '内容', url: '/post/test.html#问答' },
+      ] });
+    });
+    const input = p.document.querySelector('#site-search');
+    const viewer = p.document.getElementById(id);
+    viewer.querySelector('button').focus();
+    input.value = '问答';
+    p.document.dispatchEvent(new p.window.KeyboardEvent('keydown', { key: 'k', metaKey: true }));
+    assert.equal(viewer.open, false);
+    assert.equal(p.document.querySelectorAll('dialog[open]').length, 1);
+    assert.equal(p.document.activeElement, input);
+    await settle();
+    const link = p.document.querySelector('.search-snippet');
+    link.addEventListener('click', event => event.preventDefault());
+    link.click();
+    assert.equal(p.document.querySelector('dialog[open]'), null);
+    assert.equal(p.document.activeElement, p.document.getElementById('问答'));
+    p.close();
+  }
+});
+
+test('搜索取消时恢复原控件且不滚动，修饰键打开链接时保留搜索窗口', () => {
+  const p = page(search);
+  const trigger = p.document.querySelector('[data-open-search]');
+  const dialog = p.document.querySelector('#search-dialog');
+  let preventScroll;
+  trigger.focus = options => { preventScroll = options?.preventScroll; };
+  trigger.click();
+  const link = p.document.createElement('a');
+  link.href = '/post/test.html#FAQ';
+  link.addEventListener('click', event => event.preventDefault());
+  p.document.querySelector('#search-results').append(link);
+  link.dispatchEvent(new p.window.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+  assert.equal(dialog.open, true);
+  dialog.close();
+  assert.equal(preventScroll, true);
+  p.close();
+});
+
 test('搜索正文与章节、保留锚点，并转义 HTML 和正则特殊字符', async () => {
   let fetches = 0;
   const p = page(search, (window) => {
@@ -400,7 +510,9 @@ test('搜索正文与章节、保留锚点，并转义 HTML 和正则特殊字�
   input.dispatchEvent(new p.window.Event('input'));
   await settle();
   const result = p.document.querySelector('#search-results');
-  assert.equal(result.querySelectorAll('a').length, 1);
+  assert.equal(result.querySelectorAll('.search-result-link').length, 1);
+  assert.equal(result.querySelectorAll('.search-snippet').length, 1);
+  assert.equal(result.querySelector('.search-snippet').getAttribute('href'), '/post/a.html#线程池');
   assert.equal(result.querySelector('a').getAttribute('href'), '/post/a.html#线程池');
   assert.equal(result.querySelectorAll('img').length, 0);
   assert.ok(result.textContent.includes('<img src=x onerror=alert(1)>'));
@@ -408,7 +520,7 @@ test('搜索正文与章节、保留锚点，并转义 HTML 和正则特殊字�
   input.value = '线程池';
   input.dispatchEvent(new p.window.Event('input'));
   await settle();
-  assert.ok(result.textContent.includes('找到 1 处'));
+  assert.ok(result.textContent.includes('找到 1 篇文章'));
   assert.equal(fetches, 1);
   p.document.querySelector('[data-close-search]').click();
   assert.equal(p.document.activeElement, trigger);
@@ -417,6 +529,139 @@ test('搜索正文与章节、保留锚点，并转义 HTML 和正则特殊字�
   await settle();
   result.querySelector('a').addEventListener('click', (event) => event.preventDefault());
   result.querySelector('a').click();
+  assert.equal(p.document.querySelector('dialog').open, false);
+  p.close();
+});
+
+test('搜索英文按整词、词首、词中排序，三段匹配原文逐条显示并可跳转', async () => {
+  const p = page(search, window => {
+    window.fetch = async () => ({ ok: true, json: async () => [
+      { title: '表格全选', heading: '前言', url: '/table/#a', text: '使用 rowSelection.selections 配置' },
+      { title: '表格全选', heading: '代码', url: '/table/#b', text: 'const [selectedRowKeys, setSelectedRowKeys] = useState([]);' },
+      { title: '表格全选', heading: '总结', url: '/table/#c', text: '关键在于 rowSelection 里的 onChange' },
+      { title: '提效工具', heading: '技术栈', url: '/app/#stack', text: '先介绍 select。再介绍 Electron 和 Puppeteer。' },
+      { title: 'ELEC 词条', heading: '', url: '/word/', text: '这段没有关键词' },
+    ] });
+  });
+  const input = p.document.querySelector('#site-search');
+  input.value = 'EleC';
+  input.dispatchEvent(new p.window.Event('input'));
+  await settle();
+  const results = p.document.querySelector('#search-results');
+  const [word, app, table] = results.querySelectorAll('li');
+  assert.deepEqual([...results.querySelectorAll('.search-result-link')].map(a => a.textContent),
+    ['ELEC 词条', '提效工具', '表格全选']);
+  assert.equal(word.querySelector('.search-snippet'), null);
+  assert.match(app.querySelector('.search-snippet').textContent, /Electron/);
+  assert.equal(table.querySelector('details'), null);
+  const snippets = [...table.querySelectorAll('.search-snippet')];
+  assert.deepEqual(snippets.map(a => a.hash), ['#a', '#b', '#c']);
+  assert.ok(snippets.every(a => a.querySelector('span mark')?.textContent.toLowerCase() === 'elec'));
+  assert.match(snippets[1].textContent, /setSelectedRowKeys/);
+  assert.equal(snippets[2].querySelector('small').textContent, '总结');
+  assert.match(snippets[2].textContent, /rowSelection 里的 onChange/);
+  p.close();
+});
+
+test('章节与正文分别命中时保留两者，带标点的标题不会截断', async () => {
+  const p = page(search, window => {
+    window.fetch = async () => ({ ok: true, json: async () => [
+      { title: '工具', heading: 'Excel 话术导入', url: '/app/#excel', text: '先读 Excel。participant M as Electron 主进程 participant F as 对话框' },
+      { title: '国拍', heading: 'TL;DR', url: '/auction/#summary', text: '' },
+    ] });
+  });
+  const input = p.document.querySelector('#site-search');
+  input.value = 'Excel elec';
+  input.dispatchEvent(new p.window.Event('input'));
+  await settle();
+  const snippet = p.document.querySelector('.search-snippet');
+  assert.equal(snippet.querySelector('span').textContent, 'Electron 主进程');
+  assert.equal(snippet.querySelector('small mark').textContent, 'Excel');
+  input.value = 'TL;DR';
+  input.dispatchEvent(new p.window.Event('input'));
+  await settle();
+  assert.equal(p.document.querySelector('.search-snippet mark').textContent, 'TL;DR');
+  p.close();
+});
+
+test('搜索按文章分组，只列真实命中的章节，不让长文挤掉其他文章', async () => {
+  const index = [
+    { title: '手记', heading: '细节', url: '/other/#detail', text: '数据' },
+    { title: '数据同步', heading: '', url: '/data/', text: '' },
+    { title: '数据同步', heading: '无关章节', url: '/data/#skip', text: '前言' },
+    ...Array.from({ length: 22 }, (_, i) => ({
+      title: '数据同步', heading: '第 ' + i + ' 章', url: '/data/#s' + i, text: '如何同步数据',
+    })),
+    { title: '复盘', heading: '背景', url: '/last/#intro', text: '存储数据' },
+    { title: '复盘', heading: '数据类型', url: '/last/#types', text: '说明' },
+  ];
+  const p = page(search, window => {
+    window.fetch = async () => ({ ok: true, json: async () => index });
+  });
+  const input = p.document.querySelector('#site-search');
+  input.value = '数据';
+  input.dispatchEvent(new p.window.Event('input'));
+  await settle();
+  const results = p.document.querySelector('#search-results');
+  assert.match(results.textContent, /找到 3 篇文章/);
+  const main = [...results.querySelectorAll('.search-result-link')];
+  assert.equal(main.length, 3);
+  assert.equal(main[0].getAttribute('href'), '/data/');
+  assert.equal(main[1].getAttribute('href'), '/last/#types');
+  assert.equal((results.textContent.match(/数据同步/g) || []).length, 1);
+  assert.equal(results.querySelectorAll('li:first-child > .search-snippet').length, 2);
+  assert.equal(results.querySelector('summary').textContent, '查看其余 20 个章节');
+  assert.equal(results.querySelectorAll('details a').length, 20);
+  assert.ok([...results.querySelectorAll('details a')].every(a => a.querySelector('span mark').textContent === '数据'));
+  const details = results.querySelector('details');
+  details.open = true;
+  details.dispatchEvent(new p.window.Event('toggle'));
+  assert.equal(details.querySelector('summary').textContent, '收起其他章节');
+  assert.equal(results.querySelector('a[href="/data/#skip"]'), null);
+  assert.ok(results.querySelector('a[href="/data/#s21"]'));
+  assert.ok(results.querySelector('a[href="/last/#intro"]'));
+  p.close();
+});
+
+test('键盘只遍历当前可见结果，支持首项回车，不抢中文输入法按键', async () => {
+  const p = page(search, window => {
+    window.fetch = async () => ({ ok: true, json: async () => [
+      { title: 'A', heading: '章节', url: '/a/#1', text: '搜索' },
+      { title: 'A', heading: '另节', url: '/a/#2', text: '搜索' },
+      { title: 'A', heading: '第三节', url: '/a/#3', text: '搜索' },
+      { title: 'A', heading: '第四节', url: '/a/#4', text: '搜索' },
+      { title: 'B', heading: '', url: '/b/', text: '搜索' },
+    ] });
+  });
+  const input = p.document.querySelector('#site-search');
+  input.value = '搜索';
+  p.document.querySelector('[data-open-search]').click();
+  await settle();
+  // 从当前焦点分发按键，验证方向键导航与原生链接焦点同步。
+  const press = (key, isComposing = false) => p.document.activeElement.dispatchEvent(
+    new p.window.KeyboardEvent('keydown', { key, isComposing, bubbles: true, cancelable: true }));
+  const [first, one, two, three, four, next] = p.document.querySelectorAll('#search-results a');
+  let clicks = 0;
+  first.addEventListener('click', e => { e.preventDefault(); clicks++; });
+  press('Enter', true);
+  press('ArrowDown', true);
+  assert.equal(p.document.activeElement, input);
+  assert.equal(clicks, 0);
+  press('ArrowDown');
+  assert.equal(p.document.activeElement, first);
+  press('ArrowDown');
+  assert.equal(p.document.activeElement, one);
+  press('ArrowDown');
+  assert.equal(p.document.activeElement, two);
+  press('ArrowDown');
+  assert.equal(p.document.activeElement, next);
+  p.document.querySelector('details').open = true;
+  for (const expected of [four, three, two, one, first, input]) {
+    press('ArrowUp');
+    assert.equal(p.document.activeElement, expected);
+  }
+  press('Enter');
+  assert.equal(clicks, 1);
   assert.equal(p.document.querySelector('dialog').open, false);
   p.close();
 });
@@ -710,6 +955,42 @@ test('Mermaid 切换主题时丢弃过期渲染，保留原始图表源', async 
   assert.equal(p.document.querySelector('.mermaid svg').dataset.render, 'diagram-2-0');
   assert.equal(sources[0], sources[1]);
   assert.ok(sources[0].includes('<br/>'));
+  p.close();
+});
+
+test('只有主动点击当前页锚点才在导航开始时启用平滑滚动，后退保持浏览器默认行为', () => {
+  const frames = [];
+  const p = page('<a href="#intro">本页</a><a href="/other/#intro">其他文章</a><h2 id="intro">开头</h2>', window => {
+    window.requestAnimationFrame = fn => frames.push(fn);
+  });
+  const [local, other] = p.document.links;
+  const root = p.document.documentElement;
+  // 让事件经过站点监听后再取消实际导航，核对默认动作没有被脚本接管。
+  p.window.addEventListener('click', e => e.preventDefault());
+  other.click();
+  local.dispatchEvent(new p.window.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+  assert.equal(frames.length, 0);
+  local.click();
+  assert.ok(root.classList.contains('anchor-jump'));
+  frames.shift()();
+  p.window.dispatchEvent(new p.window.Event('popstate'));
+  assert.equal(root.classList.contains('anchor-jump'), false);
+  p.close();
+});
+
+test('后退到含旧锚点的长文时，异步绘图不能把阅读位置拉回旧章节', async () => {
+  const frames = [];
+  let scrolls = 0;
+  const p = page('<article id="article-content"><pre class="mermaid">graph LR; A --> B</pre><h2 id="faq">FAQ</h2></article>', window => {
+    window.performance.getEntriesByType = () => [{ type: 'back_forward' }];
+    window.history.replaceState(null, '', '#faq');
+    window.requestAnimationFrame = fn => frames.push(fn);
+    window.document.querySelector('h2').scrollIntoView = () => scrolls++;
+    window.mermaid = { initialize() {}, render: async () => ({ svg: '<svg></svg>' }) };
+  });
+  await settle();
+  while (frames.length) frames.shift()();
+  assert.equal(scrolls, 0);
   p.close();
 });
 

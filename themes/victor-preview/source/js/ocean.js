@@ -1,8 +1,15 @@
 (() => {
   'use strict';
 
+  // 先恢复首页共用的偏好，后续标题和视频脚本直接读取开关的选中状态。
+  const control = document.querySelector('#home-motion');
+  if (control) {
+    try { control.checked = localStorage.getItem('victor-home-motion') !== 'off'; } catch {}
+    control.addEventListener('change', () => {
+      try { localStorage.setItem('victor-home-motion', control.checked ? 'on' : 'off'); } catch {}
+    });
+  }
   const canvas = document.querySelector('.ocean-scene');
-  const control = document.querySelector('.ocean-motion');
   const ctx = canvas.getContext('2d');
   if (!ctx || !('IntersectionObserver' in window)) return;
 
@@ -75,22 +82,18 @@
     frame = requestAnimationFrame(animate);
   }
 
-  // 只有首屏可见且读者允许运动时才占用动画帧，静态模式仍保留鱼群。
+  // 海面光束和画布共用运行状态。停帧时保留静态的鱼群和气泡。
   function syncPlayback() {
     cancelAnimationFrame(frame);
-    control.hidden = !motion.matches;
-    if (visible && !document.hidden && motion.matches && !control.hasAttribute('data-paused')) {
+    const running = visible && !document.hidden && motion.matches && control?.checked !== false;
+    canvas.classList.toggle('is-running', running);
+    if (running) {
       lastTime = performance.now();
       frame = requestAnimationFrame(animate);
     }
   }
 
-  control.addEventListener('click', () => {
-    const paused = control.toggleAttribute('data-paused');
-    control.title = paused ? '继续首屏动画' : '暂停首屏动画';
-    control.setAttribute('aria-label', control.title);
-    syncPlayback();
-  });
+  control?.addEventListener('change', syncPlayback);
   new ResizeObserver(() => {
     // 仅绘制右侧水域，限制像素密度，避免高分屏为远处的小鱼创建整屏画布。
     const ratio = Math.min(devicePixelRatio, 1.5);
@@ -101,10 +104,12 @@
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     drawScene();
   }).observe(canvas);
-  new IntersectionObserver(([entry]) => {
-    visible = entry.isIntersecting;
+  // 到达精选区时海景可能还有一小段藏在吸顶栏下，这部分不需要继续重绘。
+  const headerHeight = document.querySelector('.site-header')?.offsetHeight || 0;
+  new IntersectionObserver(entries => {
+    visible = entries.at(-1).isIntersecting;
     syncPlayback();
-  }).observe(canvas);
+  }, { rootMargin: `-${headerHeight}px 0px 0px` }).observe(canvas);
   motion.addEventListener('change', syncPlayback);
   document.addEventListener('visibilitychange', syncPlayback);
 })();

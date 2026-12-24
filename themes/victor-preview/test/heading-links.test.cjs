@@ -11,7 +11,7 @@ const article = `<article id="article-content">
 
 // 执行真实脚本，只替换剪贴板权限与计时边界，避免等待真实提示时长。
 function page({ writeText, hash = '', reducedMotion = false } = {}) {
-  const dom = new JSDOM(article, { url: `https://example.com/post/test.html${hash}`, runScripts: 'outside-only' });
+  const dom = new JSDOM(article, { url: `https://example.com/post/test.html${hash}`, runScripts: 'outside-only', pretendToBeVisual: true });
   const { window } = dom;
   const timers = new Map();
   let timerId = 0;

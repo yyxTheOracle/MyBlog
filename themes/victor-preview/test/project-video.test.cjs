@@ -4,11 +4,11 @@ const { test } = require('node:test');
 const { JSDOM } = require('jsdom');
 
 const script = readFileSync(require.resolve('../source/js/project-video.js'), 'utf8');
-const videoMarkup = readFileSync(require.resolve('../layout/index.ejs'), 'utf8').match(/<video id="project-demo"[\s\S]*?<\/video>/)[0];
+const videoMarkup = readFileSync(require.resolve('../layout/index.ejs'), 'utf8').match(/<figure class="project-demo">[\s\S]*?<\/figure>/)[0];
 
 // 只模拟媒体播放和可见性边界，不读取视频文件或访问网络。
 function player({ reduced = false, observer = true, opening = false, playResult = () => Promise.resolve() } = {}) {
-  const dom = new JSDOM(`<div class="home-shell">${videoMarkup}</div>`, {
+  const dom = new JSDOM(`<input type="checkbox" id="home-motion" checked><div class="home-shell">${videoMarkup}</div>`, {
     url: 'http://localhost:4302/', runScripts: 'outside-only',
   });
   const { window } = dom;
@@ -37,7 +37,7 @@ function player({ reduced = false, observer = true, opening = false, playResult 
   if (observer) {
     window.IntersectionObserver = class {
       constructor(callback, options) {
-        if (options?.rootMargin) observePoster = callback;
+        if (options?.rootMargin === '200px 0px') observePoster = callback;
         else observe = callback;
       }
       observe() {}
@@ -46,10 +46,11 @@ function player({ reduced = false, observer = true, opening = false, playResult 
   }
   window.eval(script);
   return {
-    video, state, media,
+    video, state, media, motion: window.document.querySelector('#home-motion'),
     near(value) { observePoster?.([{ isIntersecting: value }]); },
     reveal(type) { arrival.dispatchEvent(new window.Event(type)); },
-    visible(ratio) { observe([{ isIntersecting: ratio > 0, intersectionRatio: ratio }]); },
+    // 同一帧可能既记录初始位置，也记录锚点跳转后的位置。
+    visible(...ratios) { observe(ratios.map(ratio => ({ isIntersecting: ratio > 0, intersectionRatio: ratio }))); },
     hidden(value) {
       state.hidden = value;
       window.document.dispatchEvent(new window.Event('visibilitychange'));
@@ -63,11 +64,41 @@ async function settle() {
   await new Promise(setImmediate);
 }
 
-test('没有 IntersectionObserver 时保留原生 controls 兜底', () => {
+test('没有 IntersectionObserver 时只显示静态封面', () => {
   const p = player({ observer: false });
-  assert.equal(p.video.controls, true);
+  assert.equal(p.video.controls, false);
   assert.equal(p.video.getAttribute('poster'), '/assets/electron-tiangong/reply-demo-poster.webp');
   assert.equal(p.state.plays, 0);
+  p.close();
+});
+
+test('直达精选时按同一批回调的最后位置播放，点击封面不会切换播放', async () => {
+  const p = player();
+  p.visible(0, 0.5);
+  await settle();
+  assert.equal(p.video.paused, false);
+  p.video.click();
+  assert.equal(p.video.paused, false);
+  p.visible(1, 0);
+  assert.equal(p.video.paused, true);
+  p.close();
+});
+
+test('首页统一开关在切换视口或标签后仍然有效', async () => {
+  const p = player();
+  p.visible(1);
+  await settle();
+  p.motion.click();
+  assert.equal(p.video.paused, true);
+  p.visible(0);
+  p.visible(1);
+  p.hidden(true);
+  p.hidden(false);
+  assert.equal(p.state.plays, 1);
+  p.motion.click();
+  await settle();
+  assert.equal(p.video.paused, false);
+  assert.equal(p.state.plays, 2);
   p.close();
 });
 
@@ -120,8 +151,8 @@ test('进入视口即静音循环播放，离屏和后台暂停，回来后恢�
   p.close();
 });
 
-test('未完成的播放晚返回，也不能让离屏或后台视频继续播放', async () => {
-  for (const leave of [p => p.visible(0), p => p.hidden(true)]) {
+test('未完成的播放晚返回，也不能让离屏、后台或用户暂停的视频继续播放', async () => {
+  for (const leave of [p => p.visible(0), p => p.hidden(true), p => p.motion.click()]) {
     let complete;
     const p = player({ playResult: () => new Promise(resolve => { complete = resolve; }) });
     p.visible(1);
@@ -136,43 +167,36 @@ test('未完成的播放晚返回，也不能让离屏或后台视频继续播�
   }
 });
 
-test('减少动态效果时默认静止并保留原生操作，偏好变化立即生效', async () => {
+test('系统减少动态效果时保持静态封面，偏好变化立即生效', async () => {
   const p = player({ reduced: true });
   p.visible(0.1);
   assert.equal(p.state.plays, 0);
-  assert.equal(p.video.controls, true);
-  await p.video.play();
-  assert.equal(p.video.paused, false, '减少动态效果不阻止用户通过原生控件主动播放');
-  p.visible(0);
-  assert.equal(p.video.paused, true);
-  p.visible(1);
-  assert.equal(p.state.plays, 1, '减少动态效果时回到视口仍不自动播放');
+  assert.equal(p.video.controls, false);
+  p.motion.click();
+  p.motion.click();
+  assert.equal(p.state.plays, 0);
   p.media.matches = false;
   p.media.change();
   await settle();
-  assert.equal(p.video.controls, false);
   assert.equal(p.video.paused, false);
   p.media.matches = true;
   p.media.change();
-  assert.equal(p.video.controls, true);
+  assert.equal(p.video.controls, false);
   assert.equal(p.video.paused, true);
   p.close();
 });
 
-test('自动播放拒绝后保留原生操作，不随进入视口反复重试', async () => {
-  let reject = true;
-  const p = player({ playResult: () => reject ? Promise.reject(new Error('NotAllowedError')) : Promise.resolve() });
+test('自动播放被拒后不显示播放器也不重复尝试播放', async () => {
+  const p = player({ playResult: () => Promise.reject(new Error('NotAllowedError')) });
+  p.near(true);
   p.visible(1);
   await settle();
   assert.equal(p.video.paused, true);
-  assert.equal(p.video.controls, true);
+  assert.equal(p.video.controls, false);
+  assert.equal(p.video.getAttribute('poster'), '/assets/electron-tiangong/reply-demo-poster.webp');
   p.visible(0);
   p.visible(1);
   assert.equal(p.state.plays, 1);
-  reject = false;
-  await p.video.play();
-  assert.equal(p.video.paused, false);
-  assert.equal(p.state.plays, 2);
   p.close();
 });
 

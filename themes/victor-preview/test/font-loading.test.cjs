@@ -15,7 +15,7 @@ test('只有首页首屏提前下载标题字体和对应尺寸的海景，分�
   ]) {
     // 通过真实模板验证页面范围，避免把首页字体也强制下载到文章阅读页。
     const dom = new JSDOM(ejs.render(layout, {
-      body: '', page: { path, current, type }, config: { title: '博客', description: '' }, home_styles: () => '',
+      body: '', page: { path, current, type }, config: { title: '博客', description: '' }, home_styles: () => '', partial: () => '',
       is_home: () => home, is_post: () => false, is_archive: () => path === 'archives/',
       is_category: () => false, is_tag: () => false, open_graph: () => '', date: () => '2026',
     }));
@@ -30,6 +30,7 @@ test('只有首页首屏提前下载标题字体和对应尺寸的海景，分�
       const scenes = [...dom.window.document.querySelectorAll('link[rel="preload"][as="image"]')];
       assert.deepEqual(scenes.map(link => link.media), firstPage ? ['(max-width:800px)', '(width > 800px)'] : []);
       assert.equal(Boolean(dom.window.document.querySelector('script[src="/js/ocean.js"]')), firstPage);
+      assert.equal(Boolean(dom.window.document.querySelector('#home-motion[role="switch"]:checked')), firstPage);
       for (const link of scenes) {
         assert.ok(css.includes(`url(${link.getAttribute('href')})`), '海景图与预加载使用同一地址');
       }

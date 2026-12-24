@@ -118,6 +118,51 @@ test('独立图表保留正文的暗色节点覆盖样式', async () => {
   p.close();
 });
 
+test('直接打开末图和重新打开首图都在大图可见后立即对齐缩略图，连续切图保留平滑滚动', (t) => {
+  const p = page(Array.from({ length: 24 }, (_, i) => `<img src="/${i}.jpg" width="800" height="600">`).join(''));
+  t.after(p.close);
+  const viewer = p.document.querySelector('#media-viewer');
+  const photos = p.document.querySelectorAll('#article-content img');
+  const scrolls = [];
+  // 隐藏的弹窗没有布局，提前请求滚动不会改变缩略条位置。
+  p.window.HTMLElement.prototype.scrollIntoView = function ({ behavior, inline }) {
+    if (viewer.open && this.matches('.media-viewer-thumb[aria-current="true"]')) {
+      scrolls.push([this.querySelector('img').src, behavior, inline]);
+    }
+  };
+  photos[23].click();
+  viewer.querySelector('[data-media-step="-1"]').click();
+  // 快速关闭再打开时，上一次 close 事件可能晚于本次 showModal。
+  viewer.open = false;
+  photos[0].click();
+  viewer.dispatchEvent(new p.window.Event('close'));
+  assert.equal(viewer.querySelector('.media-viewer-frame img')?.src, photos[0].src);
+  assert.deepEqual(scrolls, [
+    [photos[23].src, 'instant', 'center'],
+    [photos[22].src, 'smooth', 'center'],
+    [photos[0].src, 'instant', 'center'],
+  ]);
+});
+
+test('搜索弹窗已接管焦点时，大图的延迟关闭事件只清理预览', (t) => {
+  const p = page('<img src="/photo.jpg" width="800" height="600">');
+  t.after(p.close);
+  const viewer = p.document.querySelector('#media-viewer');
+  const search = p.document.createElement('dialog');
+  const input = p.document.createElement('input');
+  search.append(input);
+  p.document.body.append(search);
+  p.document.querySelector('#article-content img').click();
+  // 浏览器会同步移除 open，稍后才触发 close 事件。
+  viewer.open = false;
+  search.showModal();
+  input.focus();
+  viewer.dispatchEvent(new p.window.Event('close'));
+  assert.equal(p.document.activeElement, input);
+  assert.equal(p.document.documentElement.classList.contains('media-viewer-open'), false);
+  assert.equal(viewer.querySelector('.media-viewer-frame img'), null);
+});
+
 test('整篇图库按正文顺序跨图组切换，默认显示胶片条并支持点击跳转，保持最初触发焦点', () => {
   const p = page('<a href="/linked"><img src="/linked.png"></a><pre><code><img src="/example.png"></code></pre><img src="/one-preview.webp" data-original-src="/one.png" data-original-width="1600" data-original-height="1200" alt="第一张"><div class="article-gallery"><figure class="article-image"><img src="/two.png" width="800" height="600" alt="第二张"><figcaption>图 1：审批状态</figcaption></figure><figure class="article-image"><img src="/three.gif" width="400" height="800" alt="第三张"><figcaption>图 2：演示动画</figcaption></figure></div>');
   deferImageDecodes(p.window);

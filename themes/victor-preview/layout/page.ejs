@@ -17,7 +17,7 @@
 </div>
 <% } else if (page.path.startsWith('archives/')) { %>
 <%- partial('_partial/archive-index') %>
-<% } else if (page.type === 'about') { %>
+<% } else if (page.type === 'about' || page.type === 'not-found') { %>
 <%- page.content %>
 <% } else { %>
 <div class="standalone-page"><h1><%= page.title %></h1><div class="article-prose"><%- page.content %></div></div>

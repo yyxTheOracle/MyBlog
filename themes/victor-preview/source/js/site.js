@@ -3,6 +3,18 @@
 
   const root = document.documentElement;
   const header = document.querySelector('.site-header');
+  const restoringHistory = performance.getEntriesByType?.('navigation')[0]?.type === 'back_forward';
+
+  // 只在本次原生锚点导航开始时启用平滑滚动，保留浏览器管理的历史、焦点与修饰键行为。
+  document.addEventListener('click', (event) => {
+    if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    const link = event.target.closest?.('a[href]');
+    if (!link?.hash || link.target || link.hasAttribute('download')) return;
+    if (link.origin !== location.origin || link.pathname !== location.pathname || link.search !== location.search) return;
+    root.classList.add('anchor-jump');
+    requestAnimationFrame(() => root.classList.remove('anchor-jump'));
+  });
+
   // 窄屏换行和浏览器缩放会改变导航高度，锚点与目录共用实际尺寸。
   function updateHeaderHeight() {
     root.style.setProperty('--header-height', `${header.getBoundingClientRect().height}px`);
@@ -174,7 +186,7 @@
     const current = word.querySelector('.hero-word-current');
     const next = word.querySelector('.hero-word-next');
     const words = word.dataset.words.split(',');
-    const motionControl = document.querySelector('.ocean-motion');
+    const motionControl = document.querySelector('#home-motion');
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let visible = false;
     let index = 0;
@@ -184,7 +196,7 @@
     function scheduleFlip() {
       clearTimeout(timer);
       word.classList.remove('is-flipping');
-      if (visible && !document.hidden && !reducedMotion.matches && !motionControl?.hasAttribute('data-paused')) {
+      if (visible && !document.hidden && !reducedMotion.matches && motionControl?.checked !== false) {
         timer = setTimeout(flip, 1200);
       }
     }
@@ -200,13 +212,12 @@
       }, 400);
     }
 
-    const observer = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
+    const observer = new IntersectionObserver(entries => {
+      visible = entries.at(-1).isIntersecting;
       scheduleFlip();
     });
     observer.observe(word);
-    // 海景脚本先更新按钮状态，轮换词和鱼群共用一个暂停入口。
-    motionControl?.addEventListener('click', scheduleFlip);
+    motionControl?.addEventListener('change', scheduleFlip);
     document.addEventListener('visibilitychange', scheduleFlip);
     reducedMotion.addEventListener('change', scheduleFlip);
   }
@@ -277,18 +288,137 @@
     element.append(document.createTextNode(text.slice(offset)));
   }
 
-  // 摘要围绕正文中的首次命中展开，读者能在跳转前判断章节是否相关。
-  function excerpt(text, terms) {
-    const normalized = text.replace(/\s+/g, ' ');
-    const positions = terms.map((term) => normalized.toLowerCase().indexOf(term)).filter((index) => index >= 0);
-    const start = Math.max(0, (positions.length ? Math.min(...positions) : 0) - 28);
-    const end = start + 140;
-    return `${start ? '…' : ''}${normalized.slice(start, end)}${end < normalized.length ? '…' : ''}`;
+  // 英文优先整词、词首、词中。保留最佳位置，让排序和原文摘录指向同一次匹配。
+  function findSearchTerm(text, term) {
+    const first = text.indexOf(term);
+    if (first < 0) return null;
+    if (!/^[a-z0-9]+$/.test(term)) return { start: first, end: first + term.length, penalty: 0 };
+
+    let best;
+    for (let start = first; start >= 0; start = text.indexOf(term, start + term.length)) {
+      const end = start + term.length;
+      const inside = /[a-z0-9]/.test(text[start - 1] || '');
+      const penalty = inside ? 2 : /[a-z0-9]/.test(text[end] || '') ? 1 : 0;
+      if (!best || penalty < best.penalty) best = { start, end, penalty };
+      if (!penalty) break;
+    }
+    return best;
+  }
+
+  // 从命中处向两侧找自然断句，保留关键词内部的标点和边界处的完整变量名。
+  function excerpt(text, hit) {
+    const left = text.slice(0, hit.start);
+    const right = text.slice(hit.start);
+    // 流程图和时序图的索引包含绘图语法，命中标签时仅展示读者在图上看到的文字。
+    const node = left.lastIndexOf('["');
+    const closing = right.indexOf('"]');
+    if (node >= 0 && hit.start - node < 28 && !left.slice(node).includes('"]') && closing >= hit.end - hit.start) {
+      return text.slice(node + 2, hit.start + closing);
+    }
+    if (/\bparticipant \S+ as $/.test(left)) return right.split(' participant ', 1)[0].slice(0, Math.max(48, hit.end - hit.start));
+
+    const boundary = Math.max(left.lastIndexOf('。'), left.lastIndexOf('！'), left.lastIndexOf('？')) + 1;
+    let start = Math.max(boundary, hit.start - 20);
+    // 避免摘录从上一张图的半句图注开始。
+    const captionEnd = left.lastIndexOf('」');
+    if (start > boundary && captionEnd >= start) {
+      const space = left.indexOf(' ', captionEnd);
+      if (space > 0 && space < hit.start - 1) start = space + 1;
+    }
+    if (start > boundary && left.lastIndexOf('（') >= start) start = left.lastIndexOf('（');
+    const after = text.slice(hit.end, hit.end + 48);
+    const stop = after.search(/[。！？；;]/);
+    const comma = after.indexOf('，');
+    let end = hit.end + after.length;
+    if (stop >= 0) end = hit.end + stop + 1;
+    else if (comma >= 8) end = hit.end + comma;
+    while (start > 0 && /[a-z0-9_]/i.test(text[start - 1]) && /[a-z0-9_]/i.test(text[start])) start--;
+    while (end < text.length && /[a-z0-9_]/i.test(text[end - 1]) && /[a-z0-9_]/i.test(text[end])) end++;
+    return `${start > boundary ? '…' : ''}${text.slice(start, end).trim()}${end < text.length && stop < 0 ? '…' : ''}`;
+  }
+
+  // 每篇文章的首条索引是标题和引言。标题命中时，不把无关章节也列作匹配。
+  function groupSearchResults(index, terms) {
+    const groups = new Map();
+    for (const item of index) {
+      const title = item.title.toLowerCase();
+      const heading = item.heading.toLowerCase();
+      const body = heading + ' ' + item.text.toLowerCase();
+      const titleHit = terms.every(term => title.includes(term));
+      const searchable = item.heading && titleHit ? body : title + ' ' + body;
+      const hits = terms.map(term => findSearchTerm(searchable, term));
+      if (hits.includes(null)) continue;
+
+      const articleUrl = item.url.split('#')[0];
+      const penalty = hits.reduce((sum, hit) => sum + hit.penalty, 0);
+      const rank = !item.heading && titleHit ? 0 : terms.every(term => heading.includes(term)) ? 1 : 2;
+      if (!groups.has(articleUrl)) groups.set(articleUrl, []);
+      groups.get(articleUrl).push({ item, penalty, rank });
+    }
+    // 匹配程度相同时依次优先文章标题、章节名、正文，最后保留原有顺序。
+    const compare = (a, b) => a.penalty - b.penalty || a.rank - b.rank;
+    const articles = [...groups.values()];
+    for (const group of articles) group.sort(compare);
+    return articles.sort((a, b) => compare(a[0], b[0]));
+  }
+
+  // 每条原文都指向所在章节。仅文章标题匹配时，不附加无关摘要。
+  function renderSearchSnippet(item, terms) {
+    const heading = item.heading.toLowerCase();
+    const body = item.text.toLowerCase();
+    // 多词搜索先摘录标题和章节名里没出现的词，避免两处都只显示同一个词。
+    const title = item.title.toLowerCase();
+    const missing = terms.filter(term => !heading.includes(term) && !title.includes(term));
+    const hits = (missing.length ? missing : terms).map(term => findSearchTerm(body, term)).filter(Boolean);
+    if (!hits.length && !terms.some(term => heading.includes(term))) return null;
+    const showHeading = !hits.length || terms.every(term => heading.includes(term));
+    const link = document.createElement('a');
+    link.className = 'search-snippet';
+    link.href = item.url;
+    link.title = item.heading || '文章开头';
+    const line = document.createElement('span');
+    const [hit] = hits.sort((a, b) => a.penalty - b.penalty || a.start - b.start);
+    appendHighlighted(line, showHeading ? item.heading : excerpt(item.text, hit), terms);
+    link.append(line);
+    if (item.heading && !showHeading) {
+      const label = document.createElement('small');
+      appendHighlighted(label, item.heading, terms);
+      link.append(label);
+    }
+    return link;
+  }
+
+  // 每篇只显示一次标题，三条以内直接展示，更多时先给出最相关的两条原文。
+  function renderSearchResult(group, terms) {
+    const { item } = group[0];
+    const result = document.createElement('li');
+    const link = document.createElement('a');
+    link.className = 'search-result-link';
+    link.href = item.url;
+    appendHighlighted(link, item.title, terms);
+    result.append(link);
+    const snippets = group.map(hit => renderSearchSnippet(hit.item, terms)).filter(Boolean);
+    if (snippets.length <= 3) {
+      result.append(...snippets);
+    } else {
+      result.append(...snippets.slice(0, 2));
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      const more = `查看其余 ${snippets.length - 2} 个章节`;
+      summary.textContent = more;
+      details.addEventListener('toggle', () => {
+        summary.textContent = details.open ? '收起其他章节' : more;
+      });
+      details.append(summary, ...snippets.slice(2));
+      result.append(details);
+    }
+    return result;
   }
 
   // 每次输入使用独立序号，较慢的索引请求不会把旧查询写回界面。
   async function search() {
     const revision = ++searchRevision;
+    results.scrollTop = 0;
     const terms = [...new Set(searchInput.value.trim().toLowerCase().split(/\s+/).filter(Boolean))];
     if (!terms.length) {
       results.textContent = '输入关键词，搜索文章标题、章节和正文。';
@@ -298,28 +428,19 @@
     try {
       const index = await loadSearchIndex();
       if (revision !== searchRevision) return;
-      const matches = index.filter((item) => {
-        const text = `${item.title} ${item.heading} ${item.text}`.toLowerCase();
-        return terms.every((term) => text.includes(term));
-      });
+      const articles = groupSearchResults(index, terms);
       results.replaceChildren();
       const summary = document.createElement('p');
       summary.className = 'search-summary';
-      summary.textContent = matches.length ? `找到 ${matches.length} 处匹配${matches.length > 20 ? '，显示前 20 项' : ''}` : '没有找到匹配内容，试试更短的关键词。';
+      summary.textContent = articles.length ? `找到 ${articles.length} 篇文章` : '没有找到匹配内容，试试更短的关键词。';
       results.append(summary);
+      if (!articles.length) return;
+      const hint = document.createElement('span');
+      hint.textContent = '↑ ↓ 选择　Enter 打开';
+      summary.append(hint);
       const list = document.createElement('ul');
       list.className = 'search-result-list';
-      for (const item of matches.slice(0, 20)) {
-        const result = document.createElement('li');
-        const link = document.createElement('a');
-        link.className = 'search-result-link';
-        link.href = item.url;
-        appendHighlighted(link, item.heading ? `${item.title} · ${item.heading}` : item.title, terms);
-        const description = document.createElement('p');
-        appendHighlighted(description, excerpt(item.text, terms), terms);
-        result.append(link, description);
-        list.append(result);
-      }
+      for (const group of articles) list.append(renderSearchResult(group, terms));
       results.append(list);
     } catch {
       if (revision === searchRevision) results.textContent = '暂时无法加载搜索内容，请检查网络后重新输入。';
@@ -346,12 +467,13 @@
     dialogElement.addEventListener('close', () => { pressedInside = false; });
   }
 
-  // 原生 dialog 管理焦点限制与 Escape；关闭后回到打开它的控件。
+  // 快捷键也能从看图或目录进入搜索。先退出旧弹窗，再记住正文里的焦点。
   function openSearch(trigger) {
     if (dialog.open) return;
+    document.querySelector('#media-viewer[open], #mobile-toc-dialog[open]')?.close();
     searchTrigger = trigger || document.activeElement;
     dialog.showModal();
-    searchInput.focus();
+    searchInput.focus({ preventScroll: true });
     searchInput.select();
     search();
   }
@@ -364,12 +486,40 @@
       button.addEventListener('click', () => dialog.close());
     });
     bindDialogBackdropClose(dialog);
-    dialog.addEventListener('close', () => searchTrigger?.focus());
-    // 同一篇文章的章节跳转也要关闭弹窗，否则目标仍被遮挡。
+    // 取消搜索只还原焦点，不能把读者拉回已经滚出视口的触发按钮。
+    dialog.addEventListener('close', () => {
+      if (!dialog.open) searchTrigger?.focus({ preventScroll: true });
+    });
+    // 让浏览器处理原生锚点和历史。选中本篇章节后，键盘阅读也从目标标题继续。
     results.addEventListener('click', (event) => {
-      if (event.target.closest('a')) dialog.close();
+      const link = event.target.closest('a');
+      if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      searchTrigger = null;
+      dialog.close();
+      if (!link.hash || link.pathname !== location.pathname || link.search !== location.search) return;
+      const target = document.getElementById(headingId(link.hash));
+      if (!target || !article?.contains(target)) return;
+      if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
+      target.focus({ preventScroll: true });
     });
     searchInput.addEventListener('input', search);
+    // 在可见链接间移动真实焦点，保留原生 Tab、展开和回车操作，不干扰输入法选词。
+    dialog.addEventListener('keydown', (event) => {
+      if (event.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (event.target === searchInput && event.key === 'Enter') {
+        event.preventDefault();
+        results.querySelector('.search-result-link')?.click();
+        return;
+      }
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      const links = [...results.querySelectorAll('li > a, details[open] a')];
+      const current = links.indexOf(event.target);
+      if (!links.length || (current === -1 && event.target !== searchInput)) return;
+      event.preventDefault();
+      const next = event.key === 'ArrowDown' ? current + 1 : current - 1;
+      if (current === -1 && next < 0) links.at(-1).focus();
+      else (links[next] || searchInput).focus();
+    });
     document.addEventListener('keydown', (event) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
@@ -381,6 +531,8 @@
   const article = document.querySelector('#article-content');
   const backTop = document.querySelector('.back-top');
   if (backTop && article) {
+    let directionAnchor = 0;
+
     // 只计算正文：底部进入视口即读完，标题、相邻文章和评论不拉长进度。
     function updateBackTop() {
       const { top, height, bottom } = article.getBoundingClientRect();
@@ -391,10 +543,16 @@
       backTop.style.setProperty('--reading-progress', `${progress * 100}%`);
       header?.style.setProperty('--read', progress);
       backTop.setAttribute('aria-label', `回到顶部（已阅读 ${Math.round(progress * 100)}%）`);
-      backTop.classList.toggle('is-visible', window.scrollY > 130);
+      const y = window.scrollY;
+      backTop.classList.toggle('is-visible', y > 130);
+      // 累计移动够 8px 再判断方向，避免手指轻微回弹让窄屏按钮闪烁。
+      if (Math.abs(y - directionAnchor) >= 8) {
+        backTop.classList.toggle('is-scrolling-down', y > directionAnchor);
+        directionAnchor = y;
+      }
     }
 
-    // 回到整页顶部；减少动态效果时直接定位，不沿用全局平滑滚动。
+    // 回到整页顶部；减少动态效果时直接定位。
     backTop.addEventListener('click', () => {
       window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
     });
@@ -521,7 +679,9 @@
     });
     window.addEventListener('hashchange', followHash);
     if ('ResizeObserver' in window) new ResizeObserver(scheduleCurrentHeading).observe(article);
-    followHash();
+    // 后退时地址中的旧锚点可能离上次读到的段落很远，按实际阅读位置更新目录。
+    if (restoringHistory) updateCurrentHeading();
+    else followHash();
   }
   tocLinks.forEach((link) => link.addEventListener('click', (event) => {
     if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -561,7 +721,7 @@
     // Esc、关闭按钮和选章都走同一清理，恢复焦点时不改变原来的滚动位置。
     tocDialog.addEventListener('close', () => {
       root.classList.remove('toc-open');
-      openedFrom?.focus({ preventScroll: true });
+      if (!dialog?.open) openedFrom?.focus({ preventScroll: true });
     });
   }
 
@@ -810,7 +970,7 @@
   // 首次异步绘图/代码折叠可能移动 hash 目标；仅在用户尚未操作时校准一次。
   function alignInitialAnchor() {
     const initialHash = location.hash;
-    if (!article || !initialHash || (!diagrams.length && !article.querySelector('.code-toggle'))) return;
+    if (restoringHistory || !article || !initialHash || (!diagrams.length && !article.querySelector('.code-toggle'))) return;
     let target;
     try { target = document.getElementById(decodeURIComponent(initialHash.slice(1))); } catch { return; }
     // 留言位于正文之后，同样会被前面的异步图表和代码折叠推移。

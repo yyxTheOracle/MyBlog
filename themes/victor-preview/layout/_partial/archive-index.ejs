@@ -23,3 +23,5 @@ const years = [...new Set(archivePosts.map(post => date(post.date, 'YYYY')))];
     </div>
   </div>
 </div>
+<% /* 归档与首页共用年份定位，保留原生锚点供无脚本访问。 */ %>
+<script defer src="/js/home.js"></script>
