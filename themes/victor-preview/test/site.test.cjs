@@ -911,7 +911,7 @@ test('桌面与手机目录同步高亮，滚动落点跨过判定线时无需�
 });
 
 // 用文档坐标模拟浏览器滚动，让标题和正文底部随同一帧的滚动位置变化。
-function tocPage(positions, height) {
+function tocPage(positions, height, configure = () => {}) {
   const content = positions.map((_, i) => `<h2 id="s${i}">章节 ${i}</h2>`).join('');
   const toc = require('hexo/lib/plugins/helper/toc')(content, { list_number: false });
   return page(renderPost({ content }, toc), (window) => {
@@ -919,9 +919,10 @@ function tocPage(positions, height) {
     Object.defineProperty(window.document.documentElement, 'scrollHeight', { value: height });
     window.requestAnimationFrame = callback => callback();
     window.document.querySelector('#article-content').getBoundingClientRect = () => ({ bottom: height - 120 - window.scrollY });
-    positions.forEach((top, i) => {
-      window.document.querySelector(`#s${i}`).getBoundingClientRect = () => ({ top: top - window.scrollY });
+    positions.forEach((_, i) => {
+      window.document.querySelector(`#s${i}`).getBoundingClientRect = () => ({ top: positions[i] - window.scrollY });
     });
+    configure(window);
   });
 }
 
@@ -978,6 +979,79 @@ test('同页后退和前进以浏览器恢复的阅读位置为准，不锁定�
     assert.deepEqual([...selected].map(link => link.hash), [expected, expected], '桌面和手机目录都应跟随正文');
   }
   p.close();
+});
+
+test('同页历史若只回到旧锚点，按每次离开的阅读位置纠正，前进和重复章节互不覆盖', t => {
+  const positions = [100, 600, 1200, 1800];
+  let headerHeight = 108;
+  const first = { hash: '#s0' }, second = { hash: '#s2' }, repeat = { hash: '#s0' };
+  const { window, document, close } = tocPage(positions, 3100, w => {
+    const header = w.document.createElement('header');
+    header.className = 'site-header';
+    header.getBoundingClientRect = () => ({ height: headerHeight });
+    w.document.body.prepend(header);
+    w.navigation = new w.EventTarget();
+    w.navigation.currentEntry = first;
+    w.history.replaceState(null, '', first.hash);
+  });
+  t.after(close);
+  const scrolls = [];
+  window.scrollTo = ({ top, behavior }) => {
+    assert.equal(behavior, 'instant');
+    scrolls.push(top);
+    window.scrollY = top;
+  };
+  // 先手动阅读，再切换历史项。浏览器在 popstate 和 hashchange 之间滚回地址栏的标题。
+  function jump(fromY, destination, browserY, type, clickTarget) {
+    window.scrollY = fromY;
+    document.body.dispatchEvent(new window.WheelEvent('wheel', { bubbles: true }));
+    clickTarget?.click();
+    const event = Object.assign(new window.Event('navigate'), { hashChange: true, navigationType: type });
+    window.navigation.dispatchEvent(event);
+    window.navigation.currentEntry = destination;
+    window.history.replaceState(null, '', destination.hash);
+    window.dispatchEvent(new window.PopStateEvent('popstate'));
+    window.scrollY = browserY;
+    window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+    return window.scrollY;
+  }
+  assert.equal(jump(537, second, 1120, 'push'), 1120);
+  assert.equal(jump(1740, first, 20, 'traverse'), 537);
+  assert.deepEqual([...document.querySelectorAll('.toc-link[aria-current]')].map(a => a.hash), ['#s1', '#s1']);
+  assert.equal(jump(648, second, 1120, 'traverse'), 1740);
+  assert.equal(jump(1790, repeat, 20, 'push'), 20, '新点的同名章节不套用旧位置');
+  assert.equal(jump(210, second, 1790, 'traverse'), 1790, '浏览器恢复正确时不重复滚动');
+  assert.equal(jump(1720, first, 20, 'traverse'), 648, '再次离开后以后一次位置为准');
+  assert.deepEqual(scrolls, [537, 1740, 648]);
+
+  // 点击先把目录高亮切到目标，保存离开位置时仍要按正文实际显示的章节计算。
+  window.addEventListener('click', event => event.preventDefault());
+  const link = document.querySelector('.desktop-toc a[href="#s2"]');
+  assert.equal(jump(452, { hash: '#s2' }, 1120, 'push', link), 1120);
+  positions[1] += 130;
+  positions[2] += 280;
+  headerHeight = 75;
+  assert.equal(jump(1120, first, 20, 'traverse'), 615, '排版改变后，标题仍离导航下沿 40 像素');
+  assert.equal(document.querySelector('.desktop-toc [aria-current]').hash, '#s1');
+});
+
+test('没有 Navigation API 时，从带锚点的文章点击目录也能恢复阅读点，保留其他历史数据', t => {
+  const { window, document, close } = tocPage([100, 600, 1200], 2500);
+  t.after(close);
+  window.addEventListener('click', event => event.preventDefault());
+  window.history.replaceState({ other: 7 }, '', '#s0');
+  window.scrollY = 545;
+  document.querySelector('.desktop-toc a[href="#s2"]').click();
+  const saved = window.history.state;
+  window.history.replaceState(null, '', '#s2');
+  window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+  window.history.replaceState(saved, '', '#s0');
+  window.scrollY = 20;
+  window.scrollTo = ({ top }) => { window.scrollY = top; };
+  window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+  assert.equal(window.scrollY, 545);
+  assert.equal(window.history.state.other, 7);
+  assert.equal(window.history.length, 1, '保存位置不应添加额外的历史记录');
 });
 
 test('短文滚到底时，末节标题无法到达判定线也能高亮', () => {

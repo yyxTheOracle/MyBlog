@@ -11,7 +11,13 @@
     const link = event.target.closest?.('a[href]');
     if (!link?.hash || link.target || link.hasAttribute('download')) return;
     if (link.origin !== location.origin || link.pathname !== location.pathname || link.search !== location.search) return;
-    if (tocLinks.length) pinHeading(link.hash);
+    if (tocLinks.length) {
+      // 旧浏览器没有逐条历史记录的访问接口，只在离开章节时给当前记录附上阅读点。
+      if (!window.navigation?.currentEntry && location.hash && location.hash !== link.hash) {
+        history.replaceState({ ...history.state, victorReading: readingPoint() }, '');
+      }
+      pinHeading(link.hash);
+    }
     root.classList.add('anchor-jump');
     requestAnimationFrame(() => root.classList.remove('anchor-jump'));
   });
@@ -623,6 +629,28 @@
     if (pinnedHeadingId) setCurrentHeading(pinnedHeadingId);
   }
 
+  // 点击目录时高亮会提前切换，阅读位置应始终按正文中实际经过的标题计算。
+  function readingHeading() {
+    const edge = header ? header.getBoundingClientRect().height + 72 : 120;
+    let current;
+    for (const heading of headings) {
+      if (heading.getBoundingClientRect().top > edge) break;
+      current = heading;
+    }
+    return current;
+  }
+
+  // 页头可能在一行和两行之间切换，以它的下沿为基准。首节之前按页面顶部计算。
+  function readingOffset(heading) {
+    return heading ? heading.getBoundingClientRect().top - (header?.getBoundingClientRect().height || 0) : -window.scrollY;
+  }
+
+  // 记住章节和偏移量，避免前面的图表或代码改变高度时偏离原段落。
+  function readingPoint() {
+    const heading = readingHeading();
+    return { id: heading?.id, offset: readingOffset(heading) };
+  }
+
   if (tocNav) {
     // 只在上下还有目录项时淡出边缘，标题始终留在滚动区外。
     function updateTocEdges() {
@@ -651,12 +679,7 @@
       if (window.scrollY > 0 && article.getBoundingClientRect().bottom <= window.innerHeight + 1) {
         return setCurrentHeading(headings[headings.length - 1].id);
       }
-      const edge = header ? header.getBoundingClientRect().height + 72 : 120;
-      let current;
-      for (const heading of headings) {
-        if (heading.getBoundingClientRect().top <= edge) current = heading;
-        else break;
-      }
+      let current = readingHeading();
       // 直接以标题开篇时即可标记首节，另有开场段落时留空。
       if (!current && opensWithHeading && headings[0].getBoundingClientRect().top < window.innerHeight) current = headings[0];
       setCurrentHeading(current?.id);
@@ -691,10 +714,27 @@
       if (tocDialog?.open && tocNav?.offsetWidth) tocDialog.close();
       scheduleCurrentHeading();
     });
-    // 同页前进、后退恢复的是读者离开时的位置，可能早已滚过地址中的章节。
+    // 同一个锚点可以在历史中出现多次。只在同页跳转前记录，前进和后退也更新离开的位置。
+    const positions = new WeakMap();
+    const nav = window.navigation;
+    nav?.addEventListener('navigate', event => {
+      if (event.hashChange && nav.currentEntry) positions.set(nav.currentEntry, readingPoint());
+    });
+
+    // 浏览器有时只滚到地址里的旧标题。等原生滚动完成后再校正，不干预新链接和跨页返回。
     window.addEventListener('hashchange', () => {
-      if (pinnedHeadingId === headingId(location.hash)) return;
+      const point = nav?.currentEntry ? positions.get(nav.currentEntry) : history.state?.victorReading;
+      if (!point && pinnedHeadingId === headingId(location.hash)) return;
       pinnedHeadingId = undefined;
+      if (point) {
+        if (!nav?.currentEntry) {
+          const { victorReading, ...rest } = history.state;
+          history.replaceState(rest, '');
+        }
+        const heading = point.id && document.getElementById(point.id);
+        const delta = readingOffset(heading) - point.offset;
+        if (Math.abs(delta) > 1) window.scrollTo({ top: window.scrollY + delta, behavior: 'instant' });
+      }
       scheduleCurrentHeading();
     });
     if ('ResizeObserver' in window) new ResizeObserver(scheduleCurrentHeading).observe(article);
