@@ -21,8 +21,9 @@ const walinePath = page.abbrlink != null && page.abbrlink !== ''
       <a class="back-link" href="/">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg>返回首页
       </a>
-      <div class="article-tags"><% page.tags.each(tag => { %><a href="<%= url_for(tag.path) %>"><%= tag.name %></a><% }); %></div><h1><%= page.title %></h1><div class="post-meta"><span>Victor Ye</span><time datetime="<%= date(page.date,'YYYY-MM-DD') %>"><%= date(page.date,'YYYY.MM.DD') %></time><span>约 <%= wordcount(page.content) %> 字</span><span>预计阅读 <%= min2read(page.content) %> 分钟</span><% if (theme.waline && theme.waline.enable) { %><span>阅读量 <span class="waline-pageview-count" data-path="<%= walinePath %>" aria-live="polite"><span class="pageview-loading" role="status" aria-label="阅读量加载中"></span></span></span><% } %></div></header>
+      <div class="article-tags"><% page.tags.each(tag => { %><a href="<%= url_for(tag.path) %>"><%= tag.name %></a><% }); %></div><h1><%= page.title %></h1><div class="post-meta"><span>Victor Ye</span><time datetime="<%= date(page.date,'YYYY-MM-DD') %>"><%= date(page.date,'YYYY.MM.DD') %></time><span>约 <%= wordcount(page.content) %> 字</span><span>预计阅读 <%= min2read(page.content) %> 分钟</span><% if (theme.waline && theme.waline.enable) { %><!-- production-only:pageview --><span>阅读量 <span class="waline-pageview-count" data-path="<%= walinePath %>" aria-live="polite"><span class="pageview-loading" role="status" aria-label="阅读量加载中"></span></span></span><!-- /production-only:pageview --><% } %></div></header>
     <% if (theme.waline && theme.waline.enable) { %>
+    <!-- production-only:pageview-timeout -->
     <script>
       // 在 CDN 资源加载前开始计时；成功读数会替换 spinner，超时不覆盖已显示的数字。
       setTimeout(() => {
@@ -30,6 +31,7 @@ const walinePath = page.abbrlink != null && page.abbrlink !== ''
         if (count && count.querySelector('.pageview-loading')) count.textContent = '—';
       }, 15000);
     </script>
+    <!-- /production-only:pageview-timeout -->
     <% } %>
     <% if (tocContent && !page.no_toc) { %><details class="mobile-toc"><summary>本文目录</summary><nav aria-label="手机文章目录"><%- tocContent %></nav></details><% } %>
     <div id="article-content" class="article-prose"><%- page.content %></div>
@@ -48,7 +50,9 @@ const walinePath = page.abbrlink != null && page.abbrlink !== ''
       </a>
       <% } %>
     </nav>
+    <!-- production-only:comments -->
     <%- partial('_partial/waline', {post: page, walinePath}) %>
+    <!-- /production-only:comments -->
   </article>
   <% if (tocContent && !page.no_toc) { %>
   <aside class="desktop-toc<%= tocItemCount <= 6 ? ' desktop-toc-short' : '' %>">

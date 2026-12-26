@@ -5,14 +5,14 @@
   "scripts": {
     "build": "hexo generate",
     "clean": "hexo clean",
-    "deploy": "hexo deploy",
+    "deploy": "node tools/deploy.cjs",
     "prepare": "husky",
     "server": "hexo server",
     "images:prepare": "node scripts/prepare-images.cjs",
     "images:check": "node scripts/prepare-images.cjs --check",
     "images:preview": "node scripts/prepare-images.cjs --preview",
     "prebuild": "npm run images:prepare",
-    "predeploy": "npm run build && npm run images:check",
+    "predeploy": "npm run clean && npm run build && npm run images:check",
     "preserver": "npm run images:preview"
   },
   "hexo": {

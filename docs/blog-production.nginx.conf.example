@@ -1,0 +1,73 @@
+# 只服务 www。启用前按实际证书替换占位符，核对 ESA 的回源 Host、SNI 和证书验证。
+# 不接管测试站、默认站点或 80 端口。博客文件只能来自正式站接收器。
+
+server {
+    listen 443 ssl;
+    server_name www.victoryeah.com;
+    ssl_certificate     __WWW_FULLCHAIN_PATH__;
+    ssl_certificate_key __WWW_PRIVATE_KEY_PATH__;
+
+    root /srv/blog/www/live;
+    index index.html;
+    autoindex off;
+    absolute_redirect off;
+    error_page 404 /404.html;
+
+    # 同名脚本、样式和页面可能更新，先要求重新校验。ESA 另行禁用旧缓存。
+    expires -1;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Blog-Origin shanghai-www always;
+    location = /blog-release.txt {
+        expires off;
+        add_header X-Content-Type-Options nosniff always;
+        add_header X-Blog-Origin shanghai-www always;
+        add_header Cache-Control "no-store" always;
+        try_files $uri =404;
+    }
+
+    # 仅透传 Vercel 的验证请求，禁止转发用户凭证、请求体或自定义目标。
+    # 直接连接 Vercel 的固定入口，避免分流后再解析 www 造成回环。
+    proxy_pass_request_headers off;
+    proxy_pass_request_body off;
+    proxy_set_header Host www.victoryeah.com;
+    proxy_set_header Content-Length "";
+    proxy_cache off;
+    location ~ ^/\.well-known/acme-challenge/[A-Za-z0-9_-]+$ {
+        limit_except GET { deny all; }
+        expires off;
+        add_header Cache-Control "no-store" always;
+        proxy_pass http://cname.vercel-dns.com;
+    }
+    location ^~ /.well-known/vercel/ {
+        limit_except GET { deny all; }
+        expires off;
+        add_header Cache-Control "no-store" always;
+        proxy_ssl_server_name on;
+        proxy_ssl_name www.victoryeah.com;
+        proxy_ssl_trusted_certificate /etc/pki/tls/certs/ca-bundle.crt;
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 3;
+        proxy_pass https://cname.vercel-dns.com;
+    }
+
+    location ~ (^|/)\. { return 404; }
+    location ^~ /_vercel/ { return 404; }
+    location = /CNAME { return 404; }
+    location = /vercel.json { return 404; }
+    location = /baidu_urls.txt { return 404; }
+
+    # Hexo 的文章使用目录索引，缺失路径必须保留 404 状态码。
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}
+
+# 根域名暂时保留在 Vercel。只有在另行确认根域名也需分流、校验证书和解析兼容性后，
+# 才启用下方跳转。保持原 308 语义，并保留路径及查询参数。
+# server {
+#     listen 443 ssl;
+#     server_name victoryeah.com;
+#     ssl_certificate     __APEX_FULLCHAIN_PATH__;
+#     ssl_certificate_key __APEX_PRIVATE_KEY_PATH__;
+#     return 308 https://www.victoryeah.com$request_uri;
+# }
